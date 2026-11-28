@@ -20,6 +20,34 @@
       </header>
       <div class="content">
 
+        <!-- Ingresos vs facturado (boletas y facturas automáticas desde Haulmer, sql/v83) -->
+        <div class="card" id="ivf-card">
+          <div class="toolbar">
+            <h2 style="margin:0;">📊 Ingresos vs facturado <span id="ivf-mes" style="font-weight:400; font-size:0.9rem; color:var(--color-text-muted);"></span></h2>
+            <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+              <span id="hm-estado" style="font-size:0.8rem; color:var(--color-text-muted);"></span>
+              <button type="button" id="hm-sync-btn" class="btn-secondary btn-mini">🔄 Sincronizar ahora</button>
+              <button type="button" id="hm-config-btn" class="btn-secondary btn-mini">🔌 Conexión con Haulmer</button>
+            </div>
+          </div>
+          <div id="hm-config" hidden style="margin-top:0.6rem; padding:0.75rem; border:1px dashed var(--color-border); border-radius:var(--radius); background:#fafbfc;">
+            <p style="margin:0 0 0.4rem; font-size:0.85rem;">
+              Tus boletas y facturas se traen solas cada madrugada desde <strong>Haulmer</strong>. Para conectarlo, en Haulmer ve a
+              <strong>Facturación electrónica → Configuración → API → «Generar api key»</strong>, cópiala y pégala aquí.
+              Se guarda cifrada y nadie la puede volver a ver: solo la usa la sincronización.
+            </p>
+            <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
+              <input type="password" id="hm-clave" placeholder="Pega aquí la API key de Haulmer" autocomplete="off" spellcheck="false" style="max-width:360px;" />
+              <button type="button" id="hm-guardar-btn">Guardar y probar</button>
+              <button type="button" id="hm-quitar-btn" class="btn-secondary btn-mini">Desconectar</button>
+            </div>
+            <p id="hm-config-msg" style="font-size:0.82rem; margin:0.4rem 0 0;"></p>
+          </div>
+          <div class="cards-grid" id="ivf-resumen" style="margin-top:0.75rem;"></div>
+          <p id="ivf-nota" style="font-size:0.8rem; color:var(--color-text-muted); margin:0.4rem 0 0;"></p>
+          <div id="ivf-detalle"></div>
+        </div>
+
         <!-- Formulario -->
         <div class="card" id="form-card" style="display:none;">
           <h2 id="form-title" style="margin-top:0;">Nuevo movimiento</h2>
@@ -376,6 +404,7 @@
       render();
       await cargarVentas(desde, hasta);
       await cargarCompras(desde, hasta);
+      await cargarIVF(desde, hasta);   // Ingresos vs facturado (v83)
     }
 
     // ---------- Libro de Ventas (DTE) ----------
@@ -664,6 +693,219 @@
         </table>
         <h3 style="text-align:right; margin-top:1rem;">Total del mes: ${fmtMoneda(totalMes)}</h3>`;
       abrirVentanaImpresion(html, `Libro contable ${mes} ${anio}`);
+    });
+
+    // ============================================================
+    // 📊 Ingresos vs facturado (sql/v83)
+    //   Ingresos = pagos + abonos de las OT del mes. Facturado = boletas y facturas del mes (Haulmer o XML),
+    //   menos notas de crédito. Cada documento se vincula a su OT (solo si hay una sola coincidencia clara;
+    //   si no, se elige a mano).
+    // ============================================================
+    const TIPOS_VENTA = [33, 34, 39, 41, 56];        // suman
+    const TIPOS_RESTA = [61];                         // notas de crédito: restan
+    const signoDte = (v) => TIPOS_RESTA.includes(Number(v.tipo_dte)) ? -1 : (TIPOS_VENTA.includes(Number(v.tipo_dte)) ? 1 : 0);
+    const montoDte = (v) => signoDte(v) * Number(v.total || 0);
+    const etiquetaDte = (v) => `${TIPO_DTE[v.tipo_dte] || ('Tipo ' + v.tipo_dte)} N° ${v.folio}`;
+    const rutNum = (r) => String(r || '').replace(/[^0-9kK]/g, '').slice(0, -1).replace(/^0+/, '');
+    const diasEntre = (a, b) => Math.abs((new Date(a + 'T12:00:00') - new Date(b + 'T12:00:00')) / 86400000);
+
+    let ivf = null;   // { ventas, pagosMes, ots: Map(id → { o, pagos: [], cobradoMes, cobradoTotal, docs: [] }) }
+
+    async function cargarEstadoHaulmer() {
+      const el = document.getElementById('hm-estado');
+      const { data, error } = await supabaseClient.rpc('haulmer_estado');
+      if (error) { el.textContent = 'Falta ejecutar sql/actualizacion-v83-haulmer-ventas-automaticas.sql'; return null; }
+      const d = data || {};
+      const u = d.ultima;
+      el.innerHTML = !d.conectado ? '⚪ Haulmer sin conectar'
+        : u && u.estado === 'error' ? `<span style="color:var(--color-danger);">⚠ Última sincronización con error: ${htmlSeguro(u.mensaje || '')}</span>`
+        : d.ultima_ok ? `🟢 Haulmer conectado · actualizado ${fmtFechaHora(d.ultima_ok)}`
+        : '🟢 Haulmer conectado · aún sin sincronizar';
+      document.getElementById('hm-sync-btn').style.display = d.conectado ? '' : 'none';
+      return d;
+    }
+
+    async function sincronizarHaulmer(boton) {
+      const mes = Number(document.getElementById('filtro-mes').value) + 1;
+      const anio = Number(document.getElementById('filtro-anio').value);
+      if (boton) { boton.disabled = true; boton.textContent = 'Sincronizando...'; }
+      const { data, error } = await supabaseClient.rpc('haulmer_sincronizar_ahora', { p_anio: anio, p_mes: mes });
+      if (boton) { boton.disabled = false; boton.textContent = '🔄 Sincronizar ahora'; }
+      if (error) { mostrarToast('No se pudo sincronizar: ' + error.message, 'error', 10000); return null; }
+      if (!data.ok) mostrarToast(data.error || 'No se pudo sincronizar con Haulmer.', 'error', 12000);
+      else mostrarToast(`✓ Haulmer al día: ${data.documentos} documento(s) del mes`, 'ok');
+      await cargar();
+      return data;
+    }
+
+    async function cargarIVF(desde, hasta) {
+      await cargarEstadoHaulmer();
+      // Pagos y abonos del mes (fecha de Chile), con su OT
+      const finDia = new Date(new Date(hasta + 'T00:00:00').getTime() + 86400000);
+      const [ab, pg] = await Promise.all([
+        supabaseClient.from('abonos').select('id, orden_id, monto, fecha').gte('fecha', desde).lte('fecha', hasta),
+        supabaseClient.from('pagos').select('id, orden_id, monto, fecha').gte('fecha', new Date(desde + 'T00:00:00').toISOString()).lt('fecha', finDia.toISOString()),
+      ]);
+      const pagosMes = [...(ab.data || []).map(p => ({ ...p, dia: p.fecha })), ...(pg.data || []).map(p => ({ ...p, dia: ymdChile(p.fecha) }))];
+      const idsOT = [...new Set(pagosMes.map(p => p.orden_id).filter(Boolean))];
+      // Todo lo cobrado y documentado de esas OT (también de otros meses), para saber si quedó cubierta
+      const [otsR, abT, pgT, docsOT] = idsOT.length ? await Promise.all([
+        supabaseClient.from('ordenes').select('id, numero, cliente_id, clientes(nombre, rut)').in('id', idsOT),
+        supabaseClient.from('abonos').select('orden_id, monto, fecha').in('orden_id', idsOT),
+        supabaseClient.from('pagos').select('orden_id, monto, fecha').in('orden_id', idsOT),
+        supabaseClient.from('ventas_dte').select('*').in('orden_id', idsOT),
+      ]) : [{ data: [] }, { data: [] }, { data: [] }, { data: [] }];
+      const ots = new Map();
+      (otsR.data || []).forEach(o => ots.set(o.id, { o, pagos: [], cobradoMes: 0, cobradoTotal: 0, docs: [] }));
+      [...(abT.data || []).map(p => ({ ...p, dia: p.fecha })), ...(pgT.data || []).map(p => ({ ...p, dia: ymdChile(p.fecha) }))].forEach(p => {
+        const x = ots.get(p.orden_id); if (!x) return;
+        x.pagos.push(p); x.cobradoTotal += Number(p.monto || 0);
+      });
+      pagosMes.forEach(p => { const x = ots.get(p.orden_id); if (x) x.cobradoMes += Number(p.monto || 0); });
+      (docsOT.data || []).forEach(v => { const x = ots.get(v.orden_id); if (x) x.docs.push(v); });
+      ivf = { ventas: ventasMes.slice(), pagosMes, ots };
+      if (!docsOT.error) await vincularAutomatico();
+      renderIVF(desde);
+    }
+
+    // Vínculo automático documento → OT: mismo monto (todo lo cobrado o un pago), fecha cercana y, en facturas, mismo RUT.
+    // Solo si hay UNA coincidencia; si hay dudas, queda para elegir a mano.
+    async function vincularAutomatico() {
+      const libres = ivf.ventas.filter(v => !v.orden_id && !v.vinculo && signoDte(v) > 0);
+      const usados = new Set();
+      for (const v of libres) {
+        const total = Math.round(Number(v.total || 0));
+        const candidatos = [...ivf.ots.values()].filter(x => {
+          if (usados.has(x.o.id) || x.docs.length) return false;
+          const montoOk = Math.round(x.cobradoTotal) === total || x.pagos.some(p => Math.round(Number(p.monto)) === total);
+          const fechaOk = x.pagos.some(p => diasEntre(p.dia, v.fecha) <= 5);
+          const rutCli = rutNum(x.o.clientes && x.o.clientes.rut), rutDoc = rutNum(v.rut_receptor);
+          const rutOk = ![33, 34].includes(Number(v.tipo_dte)) || !rutCli || !rutDoc || rutCli === rutDoc;
+          return montoOk && fechaOk && rutOk;
+        });
+        if (candidatos.length !== 1) continue;
+        const x = candidatos[0];
+        const { error } = await supabaseClient.from('ventas_dte').update({ orden_id: x.o.id, vinculo: 'auto' }).eq('id', v.id);
+        if (error) return;   // sin v83: no se vincula
+        v.orden_id = x.o.id; v.vinculo = 'auto';
+        x.docs.push(v); usados.add(x.o.id);
+      }
+    }
+
+    function renderIVF(desde) {
+      const mesNombre = MESES[Number(document.getElementById('filtro-mes').value)];
+      document.getElementById('ivf-mes').textContent = `· ${mesNombre} ${document.getElementById('filtro-anio').value}`;
+      const ingresos = ivf.pagosMes.reduce((s, p) => s + Number(p.monto || 0), 0);
+      const facturado = ivf.ventas.reduce((s, v) => s + montoDte(v), 0);
+      const sinDoc = Math.max(0, ingresos - facturado);
+      const pct = ingresos ? Math.min(100, Math.round(facturado / ingresos * 100)) : (facturado ? 100 : 0);
+      document.getElementById('ivf-resumen').innerHTML = `
+        <div class="card stat-card"><div class="stat-value">${fmtMoneda(ingresos)}</div><div class="stat-label">Ingresos cobrados (OT)</div></div>
+        <div class="card stat-card"><div class="stat-value">${fmtMoneda(facturado)}</div><div class="stat-label">Facturado (boletas + facturas)</div></div>
+        <div class="card stat-card"><div class="stat-value" style="color:${sinDoc > 0 ? 'var(--color-danger)' : '#1b8a4b'};">${fmtMoneda(sinDoc)}</div><div class="stat-label">Sin documento</div></div>
+        <div class="card stat-card"><div class="stat-value">${pct} %</div><div class="stat-label">Ingresos documentados</div></div>`;
+      document.getElementById('ivf-nota').textContent = 'Montos con IVA. Las notas de crédito restan. Las guías de despacho no cuentan.'
+        + (ivf.ventas.some(v => v.origen === 'haulmer') ? ' Boletas y facturas traídas de Haulmer.' : '');
+
+      // Por OT
+      const filasOT = [...ivf.ots.values()].sort((a, b) => b.cobradoMes - a.cobradoMes).map(x => {
+        const doc = x.docs.reduce((s, v) => s + montoDte(v), 0);
+        const falta = Math.round(x.cobradoTotal - doc);
+        const estado = !x.docs.length ? `<span class="badge badge-red">sin documento</span>`
+          : falta > 1 ? `<span class="badge badge-yellow">falta ${fmtMoneda(falta)}</span>` : '<span class="badge badge-green">✓ documentada</span>';
+        return `<tr>
+          <td><a href="ordenes.html?id=${x.o.id}">${fmtNumero('OT', x.o.numero)}</a></td>
+          <td>${htmlSeguro((x.o.clientes && x.o.clientes.nombre) || '–')}</td>
+          <td style="text-align:right;">${fmtMoneda(x.cobradoMes)}</td>
+          <td>${x.docs.map(v => `${htmlSeguro(etiquetaDte(v))} · ${fmtMoneda(v.total)}${v.vinculo === 'auto' ? ' <small style="color:var(--color-text-muted);">(auto)</small>' : ''} <button type="button" class="btn-secondary btn-mini ivf-desvincular" data-id="${v.id}" title="Quitar el vínculo" style="padding:0 0.35rem;">✕</button>`).join('<br>') || '–'}</td>
+          <td>${estado}</td></tr>`;
+      }).join('');
+      const pagosSinOT = ivf.pagosMes.filter(p => !p.orden_id).reduce((s, p) => s + Number(p.monto || 0), 0);
+
+      // Documentos sin OT
+      const otsOpciones = [...ivf.ots.values()].map(x => `<option value="${x.o.id}">${fmtNumero('OT', x.o.numero)} · ${htmlSeguro((x.o.clientes && x.o.clientes.nombre) || '')} · cobrado ${fmtMoneda(x.cobradoTotal)}</option>`).join('');
+      const sueltos = ivf.ventas.filter(v => !v.orden_id && v.vinculo !== 'ninguna' && signoDte(v) !== 0);
+      const filasSueltos = sueltos.map(v => `<tr>
+          <td>${fmtFecha(v.fecha)}</td><td>${htmlSeguro(etiquetaDte(v))}</td>
+          <td>${htmlSeguro(v.receptor || (v.rut_receptor && !/^6{7,8}/.test(rutNum(v.rut_receptor) + '6') ? v.rut_receptor : 'Cliente anónimo'))}</td>
+          <td style="text-align:right;">${fmtMoneda(montoDte(v))}</td>
+          <td><select class="ivf-vincular" data-id="${v.id}" style="max-width:260px;">
+            <option value="">Vincular a una OT…</option>${otsOpciones}
+            <option value="__ninguna">No corresponde a una OT</option></select></td></tr>`).join('');
+
+      // Día a día
+      const dias = new Map();
+      const dia = (k) => { if (!dias.has(k)) dias.set(k, { cobrado: 0, documentado: 0 }); return dias.get(k); };
+      ivf.pagosMes.forEach(p => { dia(p.dia).cobrado += Number(p.monto || 0); });
+      ivf.ventas.forEach(v => { dia(v.fecha).documentado += montoDte(v); });
+      const filasDias = [...dias.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([k, d]) => {
+        const dif = Math.round(d.cobrado - d.documentado);
+        return `<tr${dif > 1 ? ' style="background:#fff5f5;"' : ''}><td>${fmtFecha(k)}</td><td style="text-align:right;">${fmtMoneda(d.cobrado)}</td>
+          <td style="text-align:right;">${fmtMoneda(d.documentado)}</td>
+          <td style="text-align:right; ${dif > 1 ? 'color:var(--color-danger); font-weight:600;' : ''}">${dif > 1 ? '⚠ ' + fmtMoneda(dif) : (dif < -1 ? fmtMoneda(dif) : '✓')}</td></tr>`;
+      }).join('');
+
+      document.getElementById('ivf-detalle').innerHTML = `
+        <details open style="margin-top:0.75rem;"><summary style="cursor:pointer; font-weight:700;">OT cobradas en el mes (${ivf.ots.size})</summary>
+          ${ivf.ots.size ? `<div style="overflow-x:auto;"><table style="margin-top:0.4rem;"><thead><tr><th>OT</th><th>Cliente</th><th style="text-align:right;">Cobrado en el mes</th><th>Boleta / factura</th><th>Estado</th></tr></thead><tbody>${filasOT}</tbody></table></div>` : '<p style="font-size:0.85rem; color:var(--color-text-muted);">No hay pagos de OT en este mes.</p>'}
+          ${pagosSinOT ? `<p style="font-size:0.8rem; color:var(--color-text-muted);">Además hay ${fmtMoneda(pagosSinOT)} en pagos sin OT asociada.</p>` : ''}
+        </details>
+        ${sueltos.length ? `<details open style="margin-top:0.75rem;"><summary style="cursor:pointer; font-weight:700;">Boletas y facturas sin OT (${sueltos.length})</summary>
+          <p style="font-size:0.8rem; color:var(--color-text-muted); margin:0.3rem 0;">Se vinculan solas cuando el monto y la fecha calzan con una sola OT. Estas tienen dudas: elige a cuál corresponden.</p>
+          <div style="overflow-x:auto;"><table><thead><tr><th>Fecha</th><th>Documento</th><th>Receptor</th><th style="text-align:right;">Total</th><th>OT</th></tr></thead><tbody>${filasSueltos}</tbody></table></div></details>` : ''}
+        ${dias.size ? `<details style="margin-top:0.75rem;"><summary style="cursor:pointer; font-weight:700;">Día a día</summary>
+          <div style="overflow-x:auto;"><table style="margin-top:0.4rem;"><thead><tr><th>Día</th><th style="text-align:right;">Cobrado</th><th style="text-align:right;">Documentado</th><th style="text-align:right;">Sin documento</th></tr></thead><tbody>${filasDias}</tbody></table></div></details>` : ''}`;
+    }
+
+    // Vincular / desvincular a mano
+    document.getElementById('ivf-detalle').addEventListener('change', async (e) => {
+      const sel = e.target.closest('.ivf-vincular');
+      if (!sel || !sel.value) return;
+      const cambios = sel.value === '__ninguna' ? { orden_id: null, vinculo: 'ninguna' } : { orden_id: sel.value, vinculo: 'manual' };
+      const { error } = await supabaseClient.from('ventas_dte').update(cambios).eq('id', sel.dataset.id);
+      if (error) { mostrarToast('No se pudo vincular: ' + error.message, 'error', 9000); return; }
+      await cargar();
+    });
+    document.getElementById('ivf-detalle').addEventListener('click', async (e) => {
+      const b = e.target.closest('.ivf-desvincular');
+      if (!b) return;
+      // Queda «manual» sin OT: ya no se vincula solo; aparece en «sin OT» para elegir la correcta
+      const { error } = await supabaseClient.from('ventas_dte').update({ orden_id: null, vinculo: 'manual' }).eq('id', b.dataset.id);
+      if (error) { mostrarToast('No se pudo quitar: ' + error.message, 'error', 9000); return; }
+      await cargar();
+    });
+
+    // Conexión con Haulmer
+    document.getElementById('hm-config-btn').addEventListener('click', () => {
+      const box = document.getElementById('hm-config');
+      box.hidden = !box.hidden;
+      if (!box.hidden) document.getElementById('hm-clave').focus();
+    });
+    document.getElementById('hm-sync-btn').addEventListener('click', (e) => sincronizarHaulmer(e.currentTarget));
+    async function guardarClaveHaulmer(clave) {
+      const msg = document.getElementById('hm-config-msg');
+      msg.style.color = 'var(--color-text-muted)'; msg.textContent = 'Guardando...';
+      const { data, error } = await supabaseClient.rpc('haulmer_guardar_clave', { p_clave: clave });
+      document.getElementById('hm-clave').value = '';
+      if (error || !data || !data.ok) {
+        msg.style.color = 'var(--color-danger)';
+        msg.textContent = error ? (/haulmer_guardar_clave|function/.test(error.message || '') ? 'Falta ejecutar sql/actualizacion-v83-haulmer-ventas-automaticas.sql en Supabase.' : 'Error: ' + error.message) : (data && data.error) || 'No se pudo guardar.';
+        return;
+      }
+      if (!data.conectado) { msg.textContent = 'Haulmer desconectado.'; await cargarEstadoHaulmer(); return; }
+      msg.textContent = '✓ Guardada. Probando la conexión con Haulmer...';
+      const r = await sincronizarHaulmer(null);
+      msg.style.color = r && r.ok ? '#1b6e3c' : 'var(--color-danger)';
+      msg.textContent = r && r.ok ? `✓ Conectado: se trajeron ${r.documentos} documento(s) del mes. Desde ahora se actualiza solo cada madrugada.`
+        : `La clave quedó guardada, pero Haulmer respondió: ${(r && r.error) || 'error'}`;
+    }
+    document.getElementById('hm-guardar-btn').addEventListener('click', () => {
+      const clave = document.getElementById('hm-clave').value.trim();
+      if (!clave) { document.getElementById('hm-config-msg').textContent = 'Pega la API key primero.'; return; }
+      guardarClaveHaulmer(clave);
+    });
+    document.getElementById('hm-quitar-btn').addEventListener('click', () => {
+      if (confirm('¿Desconectar Haulmer? Las boletas y facturas ya traídas se mantienen.')) guardarClaveHaulmer('');
     });
 
     (async () => {
