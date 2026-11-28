@@ -84,7 +84,8 @@
         <!-- Compras del mes -->
         <details class="card seccion" style="margin-top:1rem;">
           <summary>📦 Compras y gastos del mes <span id="compras-titulo" style="font-weight:400; font-size:0.85rem; color:var(--color-text-muted);"></span></summary>
-          <p style="font-size:0.8rem; color:var(--color-text-muted); margin:0.4rem 0;">Facturas de proveedores recibidas. Las guías de despacho son solo registro (no dan IVA crédito).</p>
+          <div id="compras-cuadre" style="margin-top:0.5rem;"></div>
+          <p style="font-size:0.8rem; color:var(--color-text-muted); margin:0.6rem 0 0.4rem;"><strong>Facturas recibidas en Haulmer</strong> (por fecha de emisión). Las guías de despacho son solo registro (no dan IVA crédito).</p>
           <div style="overflow-x:auto;">
             <table>
               <thead><tr><th>Fecha</th><th>Documento</th><th>Proveedor</th><th style="text-align:right;">Neto</th><th style="text-align:right;">IVA</th><th style="text-align:right;">Total</th></tr></thead>
@@ -262,12 +263,14 @@
       const ini12 = `${new Date(anio, mes0 - 11, 1).getFullYear()}-${pad2(new Date(anio, mes0 - 11, 1).getMonth() + 1)}-01`;
       const iniRem = /^\d{4}-\d{2}$/.test(cfg.remanente_periodo || '') ? cfg.remanente_periodo + '-01' : ini12;
       const inicio = iniRem < ini12 ? iniRem : ini12;
-      const [v, c, mov] = await Promise.all([
+      const [v, c, mov, rc] = await Promise.all([
         supabaseClient.from('ventas_dte').select('*').gte('fecha', inicio).lte('fecha', hasta).order('fecha'),
         supabaseClient.from('compras_dte').select('*').gte('fecha', inicio).lte('fecha', hasta).order('fecha'),
         supabaseClient.from('movimientos_contables').select('*').gte('fecha', desde).lte('fecha', hasta).order('fecha'),
+        supabaseClient.from('haulmer_resumen_compras').select('*')
+          .gte('periodo', Number(inicio.slice(0, 7).replace('-', ''))).lte('periodo', Number(hasta.slice(0, 7).replace('-', ''))),
       ]);
-      historico = { ventas: v.data || [], compras: c.data || [] };
+      historico = { ventas: v.data || [], compras: c.data || [], registro: rc.error ? [] : (rc.data || []) };
       ventasMes = historico.ventas.filter(x => x.fecha >= desde);
       comprasMes = historico.compras.filter(x => x.fecha >= desde);
       movimientosCache = mov.data || [];
@@ -285,9 +288,27 @@
     // ---------- F29 estimado ----------
     // IVA determinado = débito − crédito − remanente del mes anterior. Si queda negativo, pasa como remanente al mes siguiente.
     // PPM = (ventas netas + exentas del mes) × tasa. Estimación: la declaración la confirma tu contador.
+    // Compras del mes según el Registro de Compras del SII (vía Haulmer), estado «Registro». null si no hay datos de ese mes.
+    function registroCompras(ym) {
+      const per = Number(ym.replace('-', ''));
+      const filas = (historico.registro || []).filter(r => Number(r.periodo) === per);
+      if (!filas.length) return null;
+      const porEstado = {};
+      filas.forEach(r => {
+        const s = Number(r.tipo_dte) === 61 ? -1 : 1;
+        const e = porEstado[r.estado] || (porEstado[r.estado] = { n: 0, neto: 0, iva: 0, total: 0 });
+        e.n += Number(r.cantidad || 0);
+        e.neto += s * (Number(r.neto || 0) + Number(r.exento || 0));
+        e.iva += s * Number(r.iva || 0);
+        e.total += s * Number(r.total || 0);
+      });
+      const reg = porEstado.registro || { n: 0, neto: 0, iva: 0, total: 0 };
+      return { ...reg, porEstado, actualizado: filas.reduce((m, r) => (r.actualizado_en > m ? r.actualizado_en : m), '') };
+    }
     function calculoMes(ym, remAnterior) {
       const v = totalesDocs(historico.ventas.filter(x => ymKey(x.fecha) === ym));
-      const c = totalesDocs(historico.compras.filter(x => ymKey(x.fecha) === ym));
+      // IVA crédito: el del Registro de Compras del SII (lo que usa el F29); si no hay, el de las facturas recibidas
+      const c = registroCompras(ym) || totalesDocs(historico.compras.filter(x => ymKey(x.fecha) === ym));
       const debito = Math.max(0, Math.round(v.iva));
       const credito = Math.max(0, Math.round(c.iva));
       const determinado = debito - credito - remAnterior;
@@ -323,7 +344,7 @@
           <tr><td><strong>IVA débito</strong> (de tus ventas)</td><td>${fmtMoneda(r.debito)}</td></tr>
           <tr class="sub"><td>${r.v.n} documento(s) de venta · neto ${fmtMoneda(r.v.neto)}</td><td></td></tr>
           <tr><td><strong>IVA crédito</strong> (de tus compras con factura)</td><td>− ${fmtMoneda(r.credito)}</td></tr>
-          <tr class="sub"><td>${r.c.n} documento(s) de compra · neto ${fmtMoneda(r.c.neto)}</td><td></td></tr>
+          <tr class="sub"><td>${r.c.n} documento(s) de compra · neto ${fmtMoneda(r.c.neto)} · ${r.c.porEstado ? 'según el Registro de Compras del SII' : 'según las facturas recibidas (aún sin registro del SII)'}</td><td></td></tr>
           <tr><td>Remanente de crédito del mes anterior${rem.desde ? '' : ' <small style="color:var(--color-text-muted);">(configúralo en ⚙️ para encadenarlo)</small>'}</td><td>− ${fmtMoneda(r.remAnterior)}</td></tr>
           <tr><td><strong>IVA a pagar</strong></td><td>${fmtMoneda(r.ivaPagar)}</td></tr>
           ${r.remSiguiente ? `<tr class="sub"><td>Queda remanente a favor para el mes siguiente</td><td>${fmtMoneda(r.remSiguiente)}</td></tr>` : ''}
@@ -331,7 +352,7 @@
           <tr class="tot"><td>Total estimado a pagar (F29)</td><td>${fmtMoneda(r.total)}</td></tr>
         </table>
         <p style="font-size:0.78rem; color:var(--color-text-muted); margin:0.5rem 0 0;">
-          Estimación con los documentos electrónicos del mes (ventas por fecha de emisión; compras por fecha de la factura). No incluye retenciones de boletas de honorarios,
+          Estimación con los documentos electrónicos del mes (ventas por fecha de emisión; compras según el Registro de Compras del SII, estado «Registro»). No incluye retenciones de boletas de honorarios,
           impuestos específicos ni reajuste del remanente. La tasa de PPM se cambia en ⚙️ Conexión, historial y PPM. Confírmalo con tu contador antes de declarar.
         </p>`;
     }
@@ -339,13 +360,13 @@
     // ---------- Métricas ----------
     let cobradoMes = 0, sinDocMes = 0;
     function renderKpis() {
-      const v = totalesDocs(ventasMes), c = totalesDocs(comprasMes);
       const r = calcMesActual;
+      const v = totalesDocs(ventasMes), c = r.c;   // compras: las del Registro del SII si las hay
       const resultado = v.neto - c.neto;
       document.getElementById('kpis').innerHTML = `
         <div class="kpi verde"><div class="v">${fmtMoneda(v.total)}</div><div class="l">Ventas facturadas (con IVA)</div><div class="s">Neto ${fmtMoneda(v.neto)} · ${v.n} documento(s)</div></div>
         <div class="kpi azul"><div class="v">${fmtMoneda(cobradoMes)}</div><div class="l">Cobrado en las OT</div><div class="s" style="${sinDocMes > 0 ? 'color:var(--color-danger); font-weight:600;' : ''}">${sinDocMes > 0 ? `${fmtMoneda(sinDocMes)} sin documento` : 'Todo documentado'}</div></div>
-        <div class="kpi gris"><div class="v">${fmtMoneda(c.total)}</div><div class="l">Compras y gastos (con IVA)</div><div class="s">Neto ${fmtMoneda(c.neto)} · ${c.n} documento(s)</div></div>
+        <div class="kpi gris"><div class="v">${fmtMoneda(c.total)}</div><div class="l">Compras y gastos (con IVA)</div><div class="s">Neto ${fmtMoneda(c.neto)} · ${c.n} documento(s)${c.porEstado ? ' · Registro SII' : ''}</div></div>
         <div class="kpi ${resultado >= 0 ? 'verde' : 'rojo'}"><div class="v" style="color:${resultado >= 0 ? '#1b8a4b' : 'var(--color-danger)'};">${fmtMoneda(resultado)}</div><div class="l">Resultado del mes (neto)</div><div class="s">Ventas netas − compras netas</div></div>
         <div class="kpi ambar"><div class="v">${fmtMoneda(r.ivaPagar)}</div><div class="l">IVA a pagar</div><div class="s">Débito ${fmtMoneda(r.debito)} − crédito ${fmtMoneda(r.credito)}${r.remAnterior ? ` − remanente ${fmtMoneda(r.remAnterior)}` : ''}</div></div>
         <div class="kpi ambar"><div class="v">${fmtMoneda(r.ppm)}</div><div class="l">PPM</div><div class="s">${String(contaCfg().ppm_pct).replace('.', ',')} % de las ventas netas</div></div>
@@ -359,7 +380,7 @@
       for (let k = 11; k >= 0; k--) { const d = new Date(anio, mes0 - k, 1); meses.push({ ym: `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`, et: MESES_CORTOS[d.getMonth()] + (d.getMonth() === 0 ? ' ' + String(d.getFullYear()).slice(2) : '') }); }
       meses.forEach(m => {
         m.v = totalesDocs(historico.ventas.filter(x => ymKey(x.fecha) === m.ym)).neto;
-        m.c = totalesDocs(historico.compras.filter(x => ymKey(x.fecha) === m.ym)).neto;
+        m.c = (registroCompras(m.ym) || totalesDocs(historico.compras.filter(x => ymKey(x.fecha) === m.ym))).neto;
       });
       const max = Math.max(1, ...meses.map(m => Math.max(m.v, m.c)));
       const W = 720, H = 170, base = 140, ancho = W / 12, bw = Math.min(18, ancho / 3);
@@ -397,7 +418,28 @@
     function renderCompras() {
       const tbody = document.getElementById('compras-body');
       const t = totalesDocs(comprasMes);
-      document.getElementById('compras-titulo').textContent = `· ${comprasMes.length} documento(s) · ${fmtMoneda(t.total)}`;
+      const { mes0, anio } = mesElegido();
+      const reg = registroCompras(`${anio}-${pad2(mes0 + 1)}`);
+      document.getElementById('compras-titulo').textContent = reg
+        ? `· Registro SII ${fmtMoneda(reg.total)} · ${reg.n} documento(s)`
+        : `· ${comprasMes.length} documento(s) · ${fmtMoneda(t.total)}`;
+
+      // Cuadratura: Registro de Compras del SII (por estado) vs facturas recibidas
+      const ESTADOS = [['registro', '✓ Registro (cuenta para el F29)'], ['pendiente', '⏳ Pendientes (aún sin aceptar)'], ['no_incluir', '✕ No incluidos'], ['reclamado', '⚠ Reclamados']];
+      const rutN = (r) => String(r || '').replace(/[^0-9kK]/g, '').toUpperCase().replace(/^0+/, '');
+      const vistos = new Map(); let dup = 0;
+      comprasMes.forEach(c => { const k = `${c.tipo_dte}|${c.folio}|${rutN(c.rut_emisor)}`; if (vistos.has(k)) dup++; else vistos.set(k, 1); });
+      document.getElementById('compras-cuadre').innerHTML = reg ? `
+        <table class="f29" style="max-width:640px;">
+          <tr><td colspan="2" style="font-weight:700;">Registro de Compras del SII <small style="font-weight:400; color:var(--color-text-muted);">(copia de Haulmer${reg.actualizado ? `, leída ${fmtFechaHora(reg.actualizado)}` : ''})</small></td></tr>
+          ${ESTADOS.filter(([k]) => reg.porEstado[k]).map(([k, et]) => `<tr${k === 'registro' ? '' : ' class="sub"'}><td>${et} · ${reg.porEstado[k].n} doc.</td><td>neto ${fmtMoneda(reg.porEstado[k].neto)} · IVA ${fmtMoneda(reg.porEstado[k].iva)} · total ${fmtMoneda(reg.porEstado[k].total)}</td></tr>`).join('')}
+          <tr class="sub"><td>Facturas recibidas en Haulmer este mes (por fecha de emisión) · ${t.n} doc.</td><td>total ${fmtMoneda(t.total)}</td></tr>
+        </table>
+        <p style="font-size:0.78rem; color:var(--color-text-muted); margin:0.4rem 0 0;">
+          Pueden no coincidir: el SII asigna cada factura al mes en que la recibió (no al de emisión), y las pendientes, no incluidas y reclamadas no dan crédito.
+          Si una factura que tienes en papel no aparece aquí, tu proveedor no la registró en el SII.
+        </p>` : `<p style="font-size:0.8rem; color:var(--color-text-muted); margin:0;">Aún no hay Registro de Compras del SII para este mes: se usa el IVA de las facturas recibidas. Pulsa «🔄 Sincronizar ahora» para traerlo.</p>`;
+      if (dup) document.getElementById('compras-cuadre').insertAdjacentHTML('beforeend', `<p style="font-size:0.82rem; color:var(--color-danger); margin:0.4rem 0 0;">⚠ Hay ${dup} factura(s) repetida(s) en este mes (mismo folio y proveedor). Ejecuta sql/actualizacion-v85 para limpiarlas.</p>`);
       tbody.innerHTML = comprasMes.length ? comprasMes.map(c => `<tr${signoDte(c) === 0 ? ' style="color:var(--color-text-muted);"' : ''}>
           <td>${fmtFecha(c.fecha)}</td><td>${htmlSeguro(etiquetaDte(c))}${signoDte(c) === 0 ? ' <span class="badge badge-gray">solo registro</span>' : ''}</td>
           <td>${htmlSeguro(c.emisor || c.rut_emisor || '–')}</td>

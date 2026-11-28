@@ -424,6 +424,12 @@
             <button type="button" id="hist-detener" class="btn-secondary btn-mini" hidden>Detener</button>
           </div>
           <p id="hist-estado" style="font-size:0.82rem; margin:0.4rem 0 0;"></p>
+          <p style="font-size:0.82rem; color:var(--color-text-muted); margin:0.75rem 0 0.4rem;">
+            El IVA crédito sale del <strong>Registro de Compras del SII</strong> que Haulmer copia. Cada noche se le pide actualizarlo; si ves meses atrasados, pídelo ahora
+            (Haulmer lo hace en unos minutos; después pulsa «Sincronizar ahora» en Contabilidad).
+          </p>
+          <button type="button" id="rcv-btn" class="btn-secondary btn-mini">🔁 Actualizar el Registro del SII (últimos 3 meses)</button>
+          <span id="rcv-estado" style="font-size:0.82rem; margin-left:0.4rem;"></span>
 
           <h3 style="margin:1rem 0 0.3rem; font-size:1rem;">🧾 F29 estimado</h3>
           <div class="form-row">
@@ -1896,6 +1902,20 @@
       estado.style.color = errores.length ? 'var(--color-danger)' : '#1b6e3c';
       estado.textContent = `${histDetener ? 'Detenido. ' : '✓ Listo. '}Se trajeron ${ventas} venta(s) y ${compras} compra(s).` + (errores.length ? ` Problemas: ${errores.join(' · ')}` : '');
       estadoHaulmerCfg();
+    });
+
+    document.getElementById('rcv-btn').addEventListener('click', async (e) => {
+      const b = e.currentTarget, est = document.getElementById('rcv-estado');
+      b.disabled = true; est.style.color = 'var(--color-text-muted)'; est.textContent = 'Pidiendo a Haulmer...';
+      const hoy = new Date(), errores = [];
+      for (let k = 2; k >= 0; k--) {
+        const d = new Date(hoy.getFullYear(), hoy.getMonth() - k, 1);
+        const { data, error } = await supabaseClient.rpc('haulmer_pedir_rcv', { p_anio: d.getFullYear(), p_mes: d.getMonth() + 1 });
+        if (error || !data || !data.ok) errores.push(`${d.getMonth() + 1}/${d.getFullYear()}: ${(error && error.message) || (data && data.error) || 'error'}`);
+      }
+      b.disabled = false;
+      est.style.color = errores.length ? 'var(--color-danger)' : '#1b6e3c';
+      est.textContent = errores.length ? `Haulmer respondió: ${errores.join(' · ')}` : '✓ Pedido. En unos minutos sincroniza en Contabilidad.';
     });
 
     // Respaldo: importar XML/ZIP a mano
