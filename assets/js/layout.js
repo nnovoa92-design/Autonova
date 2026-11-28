@@ -32,6 +32,7 @@ const SECCIONES_CONFIG = [
   { id: 'club', label: 'Club Autonova (referidos)' },
   { id: 'encuesta', label: 'Encuesta y reseñas' },
   { id: 'cobranza', label: 'Cobranza y convenios' },
+  { id: 'contabilidad', label: 'Contabilidad y Haulmer' },
   { id: 'correo', label: 'Correo automático' },
   { id: 'mensajes-correo', label: 'Mensajes al cliente' },
   { id: 'registro-correos', label: 'Correos enviados' },

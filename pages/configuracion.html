@@ -394,6 +394,70 @@
           <p id="encuesta-ok" style="color:#1b6e3c; font-size:0.85rem;"></p>
         </div>
 
+        <div class="card" id="contabilidad-cfg-card">
+          <h2 data-cfg="contabilidad" style="margin-top:0;">Contabilidad y Haulmer</h2>
+          <p style="color:var(--color-text-muted); font-size:0.85rem; margin-top:0;">
+            Tus boletas, facturas y las facturas de tus proveedores llegan solas desde <strong>Haulmer</strong> cada madrugada.
+            Con ellas, Contabilidad calcula el IVA, el PPM y el F29 estimado de cada mes.
+          </p>
+
+          <h3 style="margin:0.75rem 0 0.3rem; font-size:1rem;">🔌 Conexión con Haulmer</h3>
+          <p id="hm-cfg-estado" style="font-size:0.85rem; margin:0 0 0.4rem;"></p>
+          <p style="font-size:0.82rem; color:var(--color-text-muted); margin:0 0 0.4rem;">
+            En Haulmer: Facturación electrónica → Configuración → API → «Generar api key». Pégala aquí: se guarda cifrada y nadie la puede volver a ver.
+          </p>
+          <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
+            <input type="password" id="hm-clave" placeholder="API key de Haulmer (solo para cambiarla)" autocomplete="off" spellcheck="false" style="max-width:340px;" />
+            <button type="button" id="hm-guardar-btn">Guardar y probar</button>
+            <button type="button" id="hm-quitar-btn" class="btn-secondary btn-mini">Desconectar</button>
+          </div>
+          <p id="hm-config-msg" style="font-size:0.82rem; margin:0.4rem 0 0;"></p>
+
+          <h3 style="margin:1rem 0 0.3rem; font-size:1rem;">🕘 Traer el historial</h3>
+          <p style="font-size:0.82rem; color:var(--color-text-muted); margin:0 0 0.4rem;">
+            Trae desde Haulmer las ventas y compras de los meses pasados (un mes a la vez). Lo que ya está no se duplica.
+          </p>
+          <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
+            <label for="hist-desde" style="font-size:0.85rem;">Desde</label>
+            <input type="month" id="hist-desde" style="max-width:170px;" />
+            <button type="button" id="hist-btn">Traer historial</button>
+            <button type="button" id="hist-detener" class="btn-secondary btn-mini" hidden>Detener</button>
+          </div>
+          <p id="hist-estado" style="font-size:0.82rem; margin:0.4rem 0 0;"></p>
+
+          <h3 style="margin:1rem 0 0.3rem; font-size:1rem;">🧾 F29 estimado</h3>
+          <div class="form-row">
+            <div class="form-group" style="max-width:200px;">
+              <label for="conta-ppm">Tasa de PPM (%)</label>
+              <input type="number" id="conta-ppm" min="0" max="10" step="0.01" value="0.25" />
+              <small style="color:var(--color-text-muted);">Aparece en tu último F29 (pregúntale a tu contador).</small>
+            </div>
+            <div class="form-group" style="max-width:200px;">
+              <label for="conta-rem-periodo">Remanente desde el mes</label>
+              <input type="month" id="conta-rem-periodo" />
+              <small style="color:var(--color-text-muted);">Primer mes con todos tus documentos.</small>
+            </div>
+            <div class="form-group" style="max-width:220px;">
+              <label for="conta-rem-inicial">Remanente de crédito con que parte ($)</label>
+              <input type="number" id="conta-rem-inicial" min="0" step="1" value="0" />
+              <small style="color:var(--color-text-muted);">El que traía ese mes (línea 504 del F29). 0 si no tenía.</small>
+            </div>
+          </div>
+          <button type="button" id="conta-guardar-btn">Guardar</button>
+          <span id="conta-msg" style="font-size:0.82rem; margin-left:0.5rem;"></span>
+
+          <details style="margin-top:1rem;">
+            <summary style="cursor:pointer; font-size:0.85rem; color:var(--color-text-muted);">Respaldo: importar XML a mano (solo si Haulmer no tuviera algún documento)</summary>
+            <div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-top:0.5rem;">
+              <label class="btn btn-secondary btn-mini" style="cursor:pointer;">📥 XML/ZIP de ventas (emitidos)
+                <input type="file" id="ventas-input" accept=".xml,.zip" multiple style="display:none;" /></label>
+              <label class="btn btn-secondary btn-mini" style="cursor:pointer;">📥 XML/ZIP de compras (recibidos)
+                <input type="file" id="compras-input" accept=".xml,.zip" multiple style="display:none;" /></label>
+            </div>
+            <p id="xml-estado" style="font-size:0.82rem; margin:0.4rem 0 0;"></p>
+          </details>
+        </div>
+
         <div class="card" id="cobranza-cfg-card">
           <h2 data-cfg="cobranza" style="margin-top:0;">Cobranza y convenios de pago</h2>
           <p style="color:var(--color-text-muted); font-size:0.85rem; margin-top:0;">
@@ -705,6 +769,7 @@
   <script src="../assets/js/layout.js"></script>
   <script src="../assets/js/checklist.js"></script>
   <script src="../assets/js/mapsDireccion.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
   <script>
     const CAMPOS = ['nombre','rut','telefono','email','direccion','valor_hora','iva_pct','pct_mecanico','pct_dueno','pct_taller','politicas_generales_texto','bodegaje_dias_gracia','bodegaje_monto_dia','politica_inspeccion_texto','politica_revision_tecnica_texto','msg_confirmacion_cita','msg_recordatorio_cita','msg_recordatorio_mantencion','msg_recordatorio_revision_tecnica','msg_modalidad_taller','msg_modalidad_retiro','msg_modalidad_terreno'];
 
@@ -1736,6 +1801,147 @@
     });
 
     // ---------- Cobranza y convenios de pago (sql/v79) ----------
+    // ---------- Contabilidad y Haulmer (sql/v83 y v84) ----------
+    let contaCfgActual = {};
+    async function estadoHaulmerCfg() {
+      const el = document.getElementById('hm-cfg-estado');
+      const { data, error } = await supabaseClient.rpc('haulmer_estado');
+      if (error) { el.textContent = 'Falta ejecutar sql/actualizacion-v83 y v84 en Supabase.'; return; }
+      const d = data || {}, u = d.ultima;
+      el.innerHTML = !d.conectado ? '⚪ Sin conectar.'
+        : u && u.estado === 'error' ? `<span style="color:var(--color-danger);">⚠ Conectado, pero la última sincronización falló: ${htmlSeguro(u.mensaje || '')}</span>`
+        : `🟢 Conectado${d.ultima_ok ? ` · última sincronización ${fmtFechaHora(d.ultima_ok)}` : ''}`;
+    }
+    function cargarContabilidadCfg(cfg) {
+      contaCfgActual = { ppm_pct: 0.25, remanente_inicial: 0, remanente_periodo: '', ...((cfg && cfg.contabilidad) || {}) };
+      document.getElementById('conta-ppm').value = contaCfgActual.ppm_pct;
+      document.getElementById('conta-rem-periodo').value = contaCfgActual.remanente_periodo || '';
+      document.getElementById('conta-rem-inicial').value = contaCfgActual.remanente_inicial || 0;
+      const hoy = new Date();
+      document.getElementById('hist-desde').value = `${hoy.getFullYear() - 1}-${String(hoy.getMonth() + 1).padStart(2, '0')}`;
+      estadoHaulmerCfg();
+    }
+    document.getElementById('conta-guardar-btn').addEventListener('click', async () => {
+      const msg = document.getElementById('conta-msg');
+      const ppm = Number(document.getElementById('conta-ppm').value);
+      if (!(ppm >= 0 && ppm <= 10)) { msg.style.color = 'var(--color-danger)'; msg.textContent = 'La tasa de PPM debe estar entre 0 y 10 %.'; return; }
+      const nuevo = { ...contaCfgActual, ppm_pct: ppm,
+        remanente_periodo: document.getElementById('conta-rem-periodo').value || '',
+        remanente_inicial: Math.max(0, Math.round(Number(document.getElementById('conta-rem-inicial').value) || 0)) };
+      const { error } = await supabaseClient.from('taller_config').update({ contabilidad: nuevo }).eq('id', 1);
+      if (error) {
+        msg.style.color = 'var(--color-danger)';
+        msg.textContent = /contabilidad/.test(error.message || '') ? 'Falta ejecutar sql/actualizacion-v84-contabilidad-automatica.sql en Supabase.' : 'Error: ' + error.message;
+        return;
+      }
+      contaCfgActual = nuevo; tallerConfigCache = null;
+      msg.style.color = '#1b6e3c'; msg.textContent = '✓ Guardado';
+    });
+    async function guardarClaveHaulmer(clave) {
+      const msg = document.getElementById('hm-config-msg');
+      msg.style.color = 'var(--color-text-muted)'; msg.textContent = 'Guardando...';
+      const { data, error } = await supabaseClient.rpc('haulmer_guardar_clave', { p_clave: clave });
+      document.getElementById('hm-clave').value = '';
+      if (error || !data || !data.ok) {
+        msg.style.color = 'var(--color-danger)';
+        msg.textContent = error ? 'Error: ' + error.message : (data && data.error) || 'No se pudo guardar.';
+        return;
+      }
+      await estadoHaulmerCfg();
+      if (!data.conectado) { msg.textContent = 'Haulmer desconectado.'; return; }
+      msg.textContent = '✓ Guardada. Probando con el mes actual...';
+      const hoy = new Date();
+      const r = await supabaseClient.rpc('haulmer_sincronizar_mes', { p_anio: hoy.getFullYear(), p_mes: hoy.getMonth() + 1 });
+      const d = r.data || {};
+      msg.style.color = !r.error && d.ok ? '#1b6e3c' : 'var(--color-danger)';
+      msg.textContent = !r.error && d.ok ? `✓ Conectado: ${d.documentos} venta(s) y ${d.compras ?? 0} compra(s) del mes.` : `La clave quedó guardada, pero Haulmer respondió: ${(r.error && r.error.message) || d.error || 'error'}`;
+      await estadoHaulmerCfg();
+    }
+    document.getElementById('hm-guardar-btn').addEventListener('click', () => {
+      const clave = document.getElementById('hm-clave').value.trim();
+      if (!clave) { document.getElementById('hm-config-msg').textContent = 'Pega la API key primero.'; return; }
+      guardarClaveHaulmer(clave);
+    });
+    document.getElementById('hm-quitar-btn').addEventListener('click', () => {
+      if (confirm('¿Desconectar Haulmer? Las boletas y facturas ya traídas se mantienen.')) guardarClaveHaulmer('');
+    });
+
+    // Historial: mes a mes desde el elegido hasta hoy
+    let histDetener = false;
+    document.getElementById('hist-detener').addEventListener('click', () => { histDetener = true; });
+    document.getElementById('hist-btn').addEventListener('click', async () => {
+      const desde = document.getElementById('hist-desde').value;
+      const estado = document.getElementById('hist-estado');
+      if (!/^\d{4}-\d{2}$/.test(desde)) { estado.textContent = 'Elige desde qué mes.'; return; }
+      let [a, m] = desde.split('-').map(Number);
+      const hoy = new Date();
+      const meses = [];
+      while (a < hoy.getFullYear() || (a === hoy.getFullYear() && m <= hoy.getMonth() + 1)) { meses.push([a, m]); m++; if (m > 12) { m = 1; a++; } }
+      if (!meses.length) { estado.textContent = 'Ese mes es futuro.'; return; }
+      if (meses.length > 60) { estado.textContent = 'Máximo 5 años de una vez.'; return; }
+      const btn = document.getElementById('hist-btn'), stop = document.getElementById('hist-detener');
+      btn.disabled = true; stop.hidden = false; histDetener = false;
+      let ventas = 0, compras = 0, errores = [];
+      for (let k = 0; k < meses.length; k++) {
+        if (histDetener) break;
+        const [aa, mm] = meses[k];
+        estado.style.color = 'var(--color-text-muted)';
+        estado.textContent = `Trayendo ${String(mm).padStart(2, '0')}/${aa} (${k + 1} de ${meses.length})… ${ventas} venta(s) y ${compras} compra(s) hasta ahora.`;
+        const { data, error } = await supabaseClient.rpc('haulmer_sincronizar_mes', { p_anio: aa, p_mes: mm });
+        if (error || !data || !data.ok) { errores.push(`${String(mm).padStart(2, '0')}/${aa}: ${(error && error.message) || (data && data.error) || 'error'}`); if (errores.length >= 3) break; continue; }
+        ventas += data.documentos || 0; compras += data.compras || 0;
+        if (data.error_compras) errores.push(`${String(mm).padStart(2, '0')}/${aa} (compras): ${data.error_compras}`);
+      }
+      btn.disabled = false; stop.hidden = true;
+      estado.style.color = errores.length ? 'var(--color-danger)' : '#1b6e3c';
+      estado.textContent = `${histDetener ? 'Detenido. ' : '✓ Listo. '}Se trajeron ${ventas} venta(s) y ${compras} compra(s).` + (errores.length ? ` Problemas: ${errores.join(' · ')}` : '');
+      estadoHaulmerCfg();
+    });
+
+    // Respaldo: importar XML/ZIP a mano
+    function parseDteXml(xmlText) {
+      const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
+      const g = (name) => { const el = doc.getElementsByTagName(name)[0]; return el ? el.textContent.trim() : ''; };
+      const tipo = parseInt(g('TipoDTE'), 10), folio = parseInt(g('Folio'), 10);
+      if (!tipo || !folio) return null;
+      const items = [...doc.getElementsByTagName('NmbItem')].map(n => n.textContent.trim()).join(' / ');
+      return { tipo_dte: tipo, folio, fecha: g('FchEmis') || null, rut_emisor: g('RUTEmisor') || null, emisor: g('RznSoc') || null,
+        rut_receptor: g('RUTRecep') || null, receptor: g('RznSocRecep') || null, neto: Number(g('MntNeto')) || 0, iva: Number(g('IVA')) || 0,
+        exento: Number(g('MntExe')) || 0, total: Number(g('MntTotal')) || 0, items: items || null };
+    }
+    async function leerXmlsCfg(files) {
+      const xmls = [];
+      for (const file of files) {
+        const n = file.name.toLowerCase();
+        if (n.endsWith('.zip')) {
+          const zip = await JSZip.loadAsync(file);
+          for (const k of Object.keys(zip.files)) if (k.toLowerCase().endsWith('.xml')) xmls.push(await zip.files[k].async('string'));
+        } else if (n.endsWith('.xml')) xmls.push(await file.text());
+      }
+      return xmls;
+    }
+    function importadorXml(inputId, tabla, conflicto, mapear) {
+      document.getElementById(inputId).addEventListener('change', async (e) => {
+        const estado = document.getElementById('xml-estado');
+        const files = [...e.target.files];
+        if (!files.length) return;
+        estado.style.color = 'var(--color-text-muted)'; estado.textContent = 'Leyendo archivos...';
+        let xmls;
+        try { xmls = await leerXmlsCfg(files); } catch (err) { estado.style.color = 'var(--color-danger)'; estado.textContent = 'No se pudo leer: ' + err.message; return; }
+        const registros = xmls.map(parseDteXml).filter(Boolean).map(d => ({ ...mapear(d), origen: 'xml' }));
+        e.target.value = '';
+        if (!registros.length) { estado.style.color = 'var(--color-danger)'; estado.textContent = 'No se encontraron documentos válidos.'; return; }
+        let { error } = await supabaseClient.from(tabla).upsert(registros, { onConflict: conflicto, ignoreDuplicates: true });
+        if (error && /origen/.test(error.message || '')) ({ error } = await supabaseClient.from(tabla).upsert(registros.map(({ origen, ...r }) => r), { onConflict: conflicto, ignoreDuplicates: true }));
+        estado.style.color = error ? 'var(--color-danger)' : '#1b6e3c';
+        estado.textContent = error ? 'Error al guardar: ' + error.message : `✓ ${registros.length} documento(s) procesado(s).`;
+      });
+    }
+    importadorXml('ventas-input', 'ventas_dte', 'tipo_dte,folio',
+      d => ({ tipo_dte: d.tipo_dte, folio: d.folio, fecha: d.fecha, rut_receptor: d.rut_receptor, receptor: d.receptor, neto: d.neto, iva: d.iva, exento: d.exento, total: d.total, items: d.items }));
+    importadorXml('compras-input', 'compras_dte', 'tipo_dte,folio,rut_emisor',
+      d => ({ tipo_dte: d.tipo_dte, folio: d.folio, fecha: d.fecha, rut_emisor: d.rut_emisor, emisor: d.emisor, neto: d.neto, iva: d.iva, exento: d.exento, total: d.total, items: d.items }));
+
     function cargarCobranzaCfg(cfg) {
       const c = cobranzaConfig(cfg);
       document.getElementById('cob-datos').value = c.datos_pago || '';
@@ -2220,6 +2426,7 @@ function responder(obj) {
       try { cargarClub(data); } catch (e) { console.error('Error en cargarClub:', e); }
       try { cargarEncuesta(data); } catch (e) { console.error('Error en cargarEncuesta:', e); }
       try { cargarCobranzaCfg(data); } catch (e) { console.error('Error en cargarCobranzaCfg:', e); }
+      try { cargarContabilidadCfg(data); } catch (e) { console.error('Error en cargarContabilidadCfg:', e); }
       correoEventos = (data.correo_eventos && typeof data.correo_eventos === 'object') ? data.correo_eventos : {};
       renderCorreoEventos();
       renderCopiaCorreo(data);
