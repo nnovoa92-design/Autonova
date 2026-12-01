@@ -354,6 +354,8 @@
       if (t.error || r.error) return;
       reemplazarEnSitio(trabajosCache, t.data);
       reemplazarEnSitio(repuestosCache, r.data);
+      const cats = await supabaseClient.from('categorias_trabajos').select('*');   // orden y categorías nuevas al día
+      if (!cats.error) reemplazarEnSitio(categoriasCache, cats.data);
       if (editorItems) editorItems.recargar();
     }
     // Al elegir el vehículo se trae su último kilometraje (si aún no se escribió uno)
@@ -628,7 +630,10 @@
         renderTotales();
         return;
       }
-      tbody.innerHTML = itemsActuales.map((i, idx) => bloqueado ? `
+      // Agrupados por categoría y en el orden del Catálogo (así también se guardan y pasan a la cotización, sql/v82)
+      itemsActuales = ordenarLineasPorCategoria(itemsActuales, ctxCategoriasDiag());
+      const grupos = agruparLineasPorCategoria(itemsActuales, ctxCategoriasDiag());
+      const fila = (i, idx) => bloqueado ? `
         <tr>
           <td class="fila-num-cell">${idx + 1}</td>
           <td>${badgeItemDe(i)}</td>
@@ -641,15 +646,20 @@
         </tr>` : `
         <tr>
           <td class="fila-num-cell">${idx + 1}</td>
-          <td>${badgeItemDe(i)}</td>
+          <td>${badgeItemDe(i)}${selectCategoriaLineaDiag(i, idx)}</td>
           <td><input type="text" class="cell-desc" data-idx="${idx}" value="${esc(i.descripcion)}" style="min-width:150px;" /></td>
           ${celdasHorasCantidadEditor(i, idx)}
           <td><input type="number" class="cell-precio" data-idx="${idx}" value="${i.precio_unitario}" min="0" step="1" />${lineaVista(i).porHora ? '<small style="color:var(--color-text-muted);">por hora</small>' : ''}</td>
           <td class="cell-total" data-idx="${idx}">${fmtMoneda(Number(i.cantidad) * Number(i.precio_unitario))}</td>
           <td><button type="button" class="btn-danger quitar-btn" data-idx="${idx}" style="padding:0.2rem 0.5rem;">✕</button></td>
-        </tr>`).join('');
+        </tr>`;
+      tbody.innerHTML = grupos.map(g => (variasCategorias(grupos)
+        ? `<tr class="fila-categoria"><td colspan="8">${g.icono} ${esc(g.nombre)}<span class="cat-subtotal">${fmtMoneda(g.subtotal)}</span></td></tr>` : '')
+        + g.lineas.map(l => fila(l.item, l.idx)).join('')).join('');
 
       if (!bloqueado) {
+        tbody.querySelectorAll('.sel-cat-linea').forEach(sel =>
+          sel.addEventListener('change', () => { itemsActuales[sel.dataset.idx].categoria_id = sel.value || null; renderItems(); }));
         const recalcRow = (idx) => {
           const i = itemsActuales[idx];
           const cell = tbody.querySelector(`.cell-total[data-idx="${idx}"]`);
@@ -668,6 +678,17 @@
           btn.addEventListener('click', () => { itemsActuales.splice(Number(btn.dataset.idx), 1); renderItems(); }));
       }
       renderTotales();
+    }
+
+    // ---------- Categorías de las líneas (sql/v82) ----------
+    const ctxCategoriasDiag = () => ({ trabajos: trabajosCache, categorias: categoriasCache });
+    function selectCategoriaLineaDiag(i, idx) {
+      const actual = (categoriaDeLinea(i, ctxCategoriasDiag()) || {}).key || '';
+      const cats = categoriasCache.slice().sort((a, b) => (Number(a.orden) || 0) - (Number(b.orden) || 0) || String(a.nombre).localeCompare(String(b.nombre), 'es'));
+      return `<select class="sel-cat-linea" data-idx="${idx}" title="Categoría de esta línea">
+        <option value="">Sin categoría</option>
+        ${cats.map(c => `<option value="${c.id}"${c.id === actual ? ' selected' : ''}>${esc(iconoCategoriaServicio(c.nombre) + ' ' + c.nombre)}</option>`).join('')}
+      </select>`;
     }
 
     // Línea del diagnóstico según lo escrito en el editor (null si ya viajó a la cotización/OT o no hay horas)
@@ -1041,10 +1062,17 @@
           </p>
         </div>` : '';
 
-      const filasTrabajos = items.map((i, it) => `<tr style="border-bottom:1px solid #ccc;">
-          <td style="padding:4px;">${badgeItemDe(i)}<div style="margin-top:2px;">${it + 1}. ${esc(i.descripcion)}</div></td>
+      // Agrupadas por categoría (la línea del diagnóstico, sin categoría de catálogo, va primero)
+      const lineasDiag = items.filter(i => i.es_diagnostico), lineasTrab = items.filter(i => !i.es_diagnostico);
+      const gruposTrab = agruparLineasPorCategoria(lineasTrab, ctxCategoriasDiag());
+      let nLinea = 0;
+      const filaPrint = (i) => `<tr style="border-bottom:1px solid #ccc;">
+          <td style="padding:4px;">${badgeItemDe(i)}<div style="margin-top:2px;">${++nLinea}. ${esc(i.descripcion)}</div></td>
           ${celdasLinea(i, 'padding:4px; ')}
-        </tr>`).join('');
+        </tr>`;
+      const filasTrabajos = lineasDiag.map(filaPrint).join('') + gruposTrab.map(g => (variasCategorias(gruposTrab)
+        ? `<tr style="background:#f1f3f6; border-top:2px solid #999;"><td colspan="4" style="padding:5px 4px; font-weight:bold;">${g.icono} ${esc(g.nombre)}</td><td style="padding:5px 4px; text-align:right; font-weight:bold;">${fmtMoneda(g.subtotal)}</td></tr>` : '')
+        + g.lineas.map(l => filaPrint(l.item)).join('')).join('');
 
       return `
         <div class="print-brand"><img src="../assets/img/logo.png" alt="" onerror="this.style.display='none'" /><span class="print-brand-name">${esc(config.nombre)}</span></div>
@@ -1307,7 +1335,7 @@
           return;
         }
 
-        const recomendados = ordenar(fila.diagnostico_items);
+        const recomendados = ordenarLineasPorCategoria(ordenar(fila.diagnostico_items), ctxCategoriasDiag());   // por categoría (v82)
         if (!recomendados.length) { errorEl.textContent = 'Agrega al menos un trabajo recomendado antes de convertir.'; return; }
         // El valor del diagnóstico viaja como primera línea de la cotización/OT
         const lDiag = lineaDiagnostico(fila.horas_diagnostico, fila.valor_hora_diagnostico);

@@ -231,6 +231,10 @@ function agruparLineasPorCategoria(items, ctx = {}) {
   const grupos = new Map();
   (items || []).forEach((item, idx) => {
     let c = categoriaDeLinea(item, ctx);
+    // La línea del cobro del diagnóstico (horas × valor hora, sin trabajo del catálogo) va primero
+    if (!c && (item.es_diagnostico || (!item.trabajo_id && /^diagn[oó]stico\b/i.test(String(item.descripcion || ''))))) {
+      c = { key: '_diag', nombre: 'Diagnóstico', orden: -1 };
+    }
     if (!c) {
       const sub = (item.tipo === 'otro' && item.tipo_otro) ? item.tipo_otro : item.tipo;
       c = ['repuesto', 'insumo_vehiculo', 'insumo_taller', 'insumo'].includes(sub)

@@ -295,18 +295,45 @@ function crearEditorItems({ contenedor, trabajos, repuestos, valorHora, conStock
 
   // «+ Nuevo»: el trabajo o repuesto queda en el catálogo/inventario y elegido aquí mismo
   $('nuevo-trabajo-btn').addEventListener('click', () => {
-    ventanaFormulario('Nuevo trabajo del catálogo', `
-      <div class="form-group"><label>Nombre del trabajo *</label><input type="text" class="vf-nombre" /></div>
+    // Categoría sugerida: la del trabajo elegido o la última usada en este documento
+    const sugerida = (trabajoElegido() && trabajoElegido().categoria_id) || (categorias && $('item-categoria').value) || '';
+    const vf = ventanaFormulario('Nuevo trabajo del catálogo', `
+      <div class="form-group"><label>Nombre del trabajo *</label><input type="text" class="vf-nombre" value="${htmlSeguro($('trabajo-buscar').value.replace(/\s*\(\d+([.,]\d+)?\s*h\)\s*$/, '').trim())}" /></div>
+      ${categorias ? `<div class="form-group"><label>Categoría *</label>
+        <select class="vf-categoria">
+          <option value="">— Elige la categoría —</option>
+          ${categoriasOrdenadas().map(c => `<option value="${c.id}"${c.id === sugerida ? ' selected' : ''}>${htmlSeguro(iconoCategoriaServicio(c.nombre) + ' ' + c.nombre)}</option>`).join('')}
+          <option value="__nueva">➕ Crear una categoría nueva…</option>
+        </select>
+        <input type="text" class="vf-categoria-nueva" placeholder="Nombre de la nueva categoría (ej: Transmisión)" style="display:none; margin-top:0.4rem;" /></div>` : ''}
       <div class="form-row">
         <div class="form-group"><label>Horas de taller</label><input type="number" class="vf-horas" step="any" value="1" data-horas /></div>
         <div class="form-group"><label>Precio fijo sin IVA (opcional)</label><input type="number" class="vf-precio" data-formato="precio" placeholder="Vacío = horas × valor hora" /></div>
       </div>
-      <p style="color:var(--color-text-muted); font-size:0.8rem; margin:0;">Se agrega al catálogo y queda disponible al instante en todas las pantallas.</p>`,
+      <p style="color:var(--color-text-muted); font-size:0.8rem; margin:0;">Se agrega al catálogo, en su categoría, y queda disponible al instante en todas las pantallas.</p>`,
       async (v) => {
         const nombre = v.valor('.vf-nombre');
         if (!nombre) { v.error('Ingresa el nombre del trabajo.'); return; }
+        let categoria_id = null;
+        if (categorias) {
+          categoria_id = v.valor('.vf-categoria');
+          if (!categoria_id) { v.error('Elige la categoría del trabajo (así queda ordenado en cotizaciones y OT).'); return; }
+          if (categoria_id === '__nueva') {
+            const nomCat = v.valor('.vf-categoria-nueva');
+            if (!nomCat) { v.error('Escribe el nombre de la nueva categoría.'); return; }
+            const existente = categorias.find(c => String(c.nombre).trim().toLowerCase() === nomCat.toLowerCase());
+            if (existente) categoria_id = existente.id;
+            else {
+              const orden = Math.max(0, ...categorias.map(c => Number(c.orden) || 0)) + 1;
+              const { data: cat, error: ec } = await supabaseClient.from('categorias_trabajos').insert({ nombre: nomCat, orden }).select('*').single();
+              if (ec) { v.error('No se pudo crear la categoría: ' + ec.message); return; }
+              categorias.push(cat);
+              categoria_id = cat.id;
+            }
+          }
+        }
         const { data, error: e } = await supabaseClient.from('trabajos')
-          .insert({ nombre, horas_estimadas: Number(v.valor('.vf-horas')) || 1, precio_fijo: v.valor('.vf-precio'), insumos: [] })
+          .insert({ nombre, categoria_id, horas_estimadas: Number(v.valor('.vf-horas')) || 1, precio_fijo: v.valor('.vf-precio'), insumos: [] })
           .select('*').single();
         if (e) { v.error('Error: ' + e.message); return; }
         trabajos.push(data);
@@ -317,6 +344,13 @@ function crearEditorItems({ contenedor, trabajos, repuestos, valorHora, conStock
         elegir('trabajo', data.id);
         v.cerrar();
       });
+    // «Crear una categoría nueva…» muestra el campo para escribirla
+    const selCat = vf.fondo.querySelector('.vf-categoria');
+    if (selCat) selCat.addEventListener('change', () => {
+      const inp = vf.fondo.querySelector('.vf-categoria-nueva');
+      inp.style.display = selCat.value === '__nueva' ? 'block' : 'none';
+      if (selCat.value === '__nueva') inp.focus();
+    });
   });
   $('nuevo-repuesto-btn').addEventListener('click', () => {
     ventanaFormulario('Nuevo repuesto / insumo', `

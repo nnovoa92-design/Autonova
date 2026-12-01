@@ -43,7 +43,7 @@
                 <input type="text" id="nombre" required />
               </div>
               <div class="form-group">
-                <label for="categoria_id">Categoría</label>
+                <label for="categoria_id">Categoría *</label>
                 <select id="categoria_id"></select>
               </div>
               <div class="form-group">
@@ -234,7 +234,7 @@
 
     function populateCategoriaSelects() {
       const opts = categoriasCache.map(c => `<option value="${c.id}">${c.nombre}</option>`).join('');
-      document.getElementById('categoria_id').innerHTML = `<option value="">Sin categoría</option>${opts}`;
+      document.getElementById('categoria_id').innerHTML = `<option value="">— Elige la categoría —</option>${opts}`;
       document.getElementById('filter-categoria').innerHTML = `<option value="">Todas las categorías</option>${opts}`;
     }
 
@@ -527,6 +527,11 @@
       errorEl.textContent = '';
 
       const id = document.getElementById('trabajo-id').value;
+      if (!document.getElementById('categoria_id').value) {
+        errorEl.textContent = 'Elige la categoría del trabajo: así queda ordenado en cotizaciones, diagnósticos y OT.';
+        document.getElementById('categoria_id').focus();
+        return;
+      }
       const payload = {
         nombre: document.getElementById('nombre').value,
         categoria_id: document.getElementById('categoria_id').value || null,

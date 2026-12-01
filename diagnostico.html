@@ -276,10 +276,17 @@
               </tr>
             </thead>
             <tbody>
-              ${items.map((i, idx) => `<tr style="border-bottom:${idx === items.length - 1 ? '2px solid var(--color-primary)' : '1px solid #eee'};">
+              ${(() => {   // agrupadas por categoría (sql/v86); el diagnóstico va primero
+                const grupos = agruparLineasPorCategoria(items);
+                let k = 0;
+                return grupos.map(g => (variasCategorias(grupos) ? `<tr style="background:#f3f5f8;">
+                  <td colspan="4" style="font-weight:700;">${g.icono} ${esc(g.nombre)}</td>
+                  <td style="text-align:right; font-weight:700;">${fmtMoneda(g.subtotal)}</td></tr>` : '')
+                  + g.lineas.map(({ item: i }) => `<tr style="border-bottom:${++k === items.length ? '2px solid var(--color-primary)' : '1px solid #eee'};">
                 <td>${badgeItemDe(i)}<div style="margin-top:0.25rem;">${esc(descripcionItem(i))}</div></td>
                 ${celdasLinea(i)}
-              </tr>`).join('')}
+              </tr>`).join('')).join('');
+              })()}
             </tbody>
           </table>
           </div>
