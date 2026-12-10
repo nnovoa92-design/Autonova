@@ -49,6 +49,17 @@
         <!-- Métricas del mes -->
         <div class="kpis" id="kpis"></div>
 
+        <!-- Comparativo IVA según el SII -->
+        <div class="card" id="comparativo-card" style="margin-top:1rem;">
+          <h2 style="margin:0 0 0.2rem; font-size:1.05rem;">⚖️ Ventas vs compras e IVA <span id="comp-mes" style="font-weight:400; font-size:0.85rem; color:var(--color-text-muted);"></span></h2>
+          <p style="font-size:0.8rem; color:var(--color-text-muted); margin:0 0 0.6rem;">Según el registro del SII (vía Haulmer). Montos netos, sin IVA. Sirve para ver a tiempo si este mes vas a pagar mucho IVA o si te va a quedar a favor.</p>
+          <div id="comp-mes-body"></div>
+          <details style="margin-top:0.75rem;" open>
+            <summary style="cursor:pointer; font-weight:700;">Comparativo de los últimos 6 meses</summary>
+            <div id="comp-tabla" style="overflow-x:auto; margin-top:0.4rem;"></div>
+          </details>
+        </div>
+
         <!-- Últimos 12 meses -->
         <div class="card" style="margin-top:1rem;">
           <h2 style="margin:0 0 0.4rem; font-size:1.05rem;">Últimos 12 meses <span style="font-weight:400; font-size:0.82rem; color:var(--color-text-muted);">(netos, sin IVA)</span></h2>
@@ -263,14 +274,17 @@
       const ini12 = `${new Date(anio, mes0 - 11, 1).getFullYear()}-${pad2(new Date(anio, mes0 - 11, 1).getMonth() + 1)}-01`;
       const iniRem = /^\d{4}-\d{2}$/.test(cfg.remanente_periodo || '') ? cfg.remanente_periodo + '-01' : ini12;
       const inicio = iniRem < ini12 ? iniRem : ini12;
-      const [v, c, mov, rc] = await Promise.all([
+      const perIni = Number(inicio.slice(0, 7).replace('-', '')), perFin = Number(hasta.slice(0, 7).replace('-', ''));
+      const rvP = supabaseClient.from('haulmer_resumen').select('*').gte('periodo', perIni).lte('periodo', perFin);
+      const [v, c, mov, rc, rv] = await Promise.all([
         supabaseClient.from('ventas_dte').select('*').gte('fecha', inicio).lte('fecha', hasta).order('fecha'),
         supabaseClient.from('compras_dte').select('*').gte('fecha', inicio).lte('fecha', hasta).order('fecha'),
         supabaseClient.from('movimientos_contables').select('*').gte('fecha', desde).lte('fecha', hasta).order('fecha'),
         supabaseClient.from('haulmer_resumen_compras').select('*')
-          .gte('periodo', Number(inicio.slice(0, 7).replace('-', ''))).lte('periodo', Number(hasta.slice(0, 7).replace('-', ''))),
+          .gte('periodo', perIni).lte('periodo', perFin),
+        rvP,
       ]);
-      historico = { ventas: v.data || [], compras: c.data || [], registro: rc.error ? [] : (rc.data || []) };
+      historico = { ventas: v.data || [], compras: c.data || [], registro: rc.error ? [] : (rc.data || []), registroVentas: rv.error ? [] : (rv.data || []) };
       ventasMes = historico.ventas.filter(x => x.fecha >= desde);
       comprasMes = historico.compras.filter(x => x.fecha >= desde);
       movimientosCache = mov.data || [];
@@ -278,6 +292,7 @@
       await cargarEstadoHaulmer();
       await cargarIVF(desde, hasta);   // también calcula lo cobrado del mes (para las métricas)
       renderF29();
+      renderComparativo();
       renderKpis();
       renderGrafico();
       renderVentas();
@@ -305,8 +320,25 @@
       const reg = porEstado.registro || { n: 0, neto: 0, iva: 0, total: 0 };
       return { ...reg, porEstado, actualizado: filas.reduce((m, r) => (r.actualizado_en > m ? r.actualizado_en : m), '') };
     }
+    // Ventas del mes según el registro de ventas (Haulmer/SII), por tipo de documento. null si no hay datos de ese mes.
+    function registroVentas(ym) {
+      const per = Number(ym.replace('-', ''));
+      const filas = (historico.registroVentas || []).filter(r => Number(r.periodo) === per);
+      if (!filas.length) return null;
+      return filas.reduce((a, r) => {
+        const t = Number(r.tipo_dte), s = t === 61 ? -1 : ([33, 34, 39, 41, 56].includes(t) ? 1 : 0);
+        a.neto += s * (Number(r.neto || 0) + Number(r.exento || 0));
+        a.iva += s * Number(r.iva || 0);
+        a.total += s * Number(r.total || 0);
+        if (s) a.n += Number(r.cantidad || 0);
+        return a;
+      }, { neto: 0, iva: 0, total: 0, n: 0, sii: true });
+    }
     function calculoMes(ym, remAnterior) {
-      const v = totalesDocs(historico.ventas.filter(x => ymKey(x.fecha) === ym));
+      // Ventas: el registro de ventas (SII vía Haulmer) si está; si no, los documentos emitidos
+      const vDocs = totalesDocs(historico.ventas.filter(x => ymKey(x.fecha) === ym));
+      const vReg = registroVentas(ym);
+      const v = vReg && vReg.n >= vDocs.n ? vReg : vDocs;
       // IVA crédito: el del Registro de Compras del SII (lo que usa el F29); si no hay, el de las facturas recibidas
       const c = registroCompras(ym) || totalesDocs(historico.compras.filter(x => ymKey(x.fecha) === ym));
       const debito = Math.max(0, Math.round(v.iva));
@@ -357,11 +389,70 @@
         </p>`;
     }
 
+    // ---------- ⚖️ Ventas vs compras e IVA (según el SII) ----------
+    function renderComparativo() {
+      const { mes0, anio } = mesElegido();
+      const r = calcMesActual;
+      const fuenteV = r.v.sii ? 'registro del SII' : 'documentos emitidos';
+      const fuenteC = r.c.porEstado ? 'registro del SII' : 'facturas recibidas';
+      document.getElementById('comp-mes').textContent = `· ${MESES[mes0]} ${anio}`;
+      const pct = r.v.neto > 0 ? Math.round(r.c.neto / r.v.neto * 100) : null;
+      const sig = new Date(anio, mes0 + 1, 20);
+      let mensaje, color;
+      if (r.v.neto <= 0 && r.c.neto <= 0) { mensaje = 'Aún no hay ventas ni compras registradas este mes.'; color = 'var(--color-text-muted)'; }
+      else if (r.v.neto <= 0) { mensaje = 'Este mes solo hay compras: todo su IVA queda a favor para los meses siguientes.'; color = '#1b8a4b'; }
+      else if (pct < 50) { mensaje = `Vendes mucho más de lo que compras con factura: por cada $100 que vendes, compras $${pct}. Casi todo el IVA de tus ventas se paga.`; color = 'var(--color-danger)'; }
+      else if (pct <= 100) { mensaje = `Ventas y compras bastante equilibradas: por cada $100 que vendes, compras $${pct}.`; color = '#d97706'; }
+      else { mensaje = `Compras más de lo que vendes (por cada $100 vendidos, $${pct} en compras): te queda IVA a favor (remanente) para los meses siguientes.`; color = '#1b8a4b'; }
+      const faltaCompras = r.ivaPagar > 0 ? Math.ceil(r.ivaPagar / 0.19) : 0;
+      const barraV = Math.max(r.v.neto, r.c.neto, 1);
+      const barra = (monto, col) => `<div style="height:10px; background:#eceef2; border-radius:99px; overflow:hidden;"><div style="height:100%; width:${Math.max(0, Math.min(100, Math.round(monto / barraV * 100)))}%; background:${col};"></div></div>`;
+      document.getElementById('comp-mes-body').innerHTML = `
+        <div class="kpis">
+          <div class="kpi verde"><div class="l">VENTAS DEL MES</div><div class="v">${fmtMoneda(r.v.neto)}</div>${barra(r.v.neto, '#1b8a4b')}<div class="s">IVA débito ${fmtMoneda(r.debito)} · ${r.v.n} doc. · ${fuenteV}</div></div>
+          <div class="kpi gris"><div class="l">COMPRAS DEL MES</div><div class="v">${fmtMoneda(r.c.neto)}</div>${barra(r.c.neto, '#98a2b3')}<div class="s">IVA crédito ${fmtMoneda(r.credito)} · ${r.c.n} doc. · ${fuenteC}</div></div>
+          <div class="kpi ${r.ivaPagar > 0 ? 'ambar' : 'verde'}"><div class="l">IVA DEL MES</div>
+            <div class="v" style="color:${r.ivaPagar > 0 ? '#b45309' : '#1b8a4b'};">${r.ivaPagar > 0 ? fmtMoneda(r.ivaPagar) + ' a pagar' : fmtMoneda(r.remSiguiente) + ' a favor'}</div>
+            <div class="s">Débito ${fmtMoneda(r.debito)} − crédito ${fmtMoneda(r.credito)}${r.remAnterior ? ` − remanente anterior ${fmtMoneda(r.remAnterior)}` : ''}</div></div>
+          <div class="kpi rojo"><div class="l">TOTAL F29 (IVA + PPM)</div><div class="v">${fmtMoneda(r.total)}</div><div class="s">PPM ${fmtMoneda(r.ppm)} · hasta el 20 de ${MESES[sig.getMonth()].toLowerCase()}</div></div>
+        </div>
+        <p style="margin:0.6rem 0 0; font-size:0.88rem; color:${color}; font-weight:600;">${mensaje}</p>
+        ${faltaCompras ? `<p style="margin:0.3rem 0 0; font-size:0.82rem; color:var(--color-text-muted);">Con lo registrado hasta hoy, para que el IVA de este mes quede en cero se necesitarían <strong>${fmtMoneda(faltaCompras)}</strong> netos más en compras con factura del giro (repuestos, insumos, herramientas…). Úsalo solo como referencia para planificar compras reales; confírmalo con tu contador.</p>` : ''}`;
+
+      // Tabla de 6 meses (el elegido y los 5 anteriores), con el remanente encadenado
+      const meses = [];
+      for (let k = 5; k >= 0; k--) {
+        const d = new Date(anio, mes0 - k, 1);
+        const ym = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`;
+        const x = calculoMes(ym, remanenteHasta(d.getFullYear(), d.getMonth()).rem);
+        meses.push({ et: `${MESES_CORTOS[d.getMonth()]} ${String(d.getFullYear()).slice(2)}`, x, actual: k === 0 });
+      }
+      const fila = (titulo, f, opts = {}) => `<tr${opts.tot ? ' style="font-weight:800; border-top:2px solid var(--color-text);"' : (opts.sub ? ' style="color:var(--color-text-muted); font-size:0.82rem;"' : '')}>
+        <td style="white-space:nowrap;">${titulo}</td>${meses.map(m => `<td style="text-align:right; white-space:nowrap;${m.actual ? ' background:#fff6f4;' : ''}">${f(m.x)}</td>`).join('')}</tr>`;
+      document.getElementById('comp-tabla').innerHTML = `
+        <table style="font-size:0.86rem; min-width:620px;">
+          <thead><tr><th></th>${meses.map(m => `<th style="text-align:right;${m.actual ? ' background:#fff6f4;' : ''}">${m.et}</th>`).join('')}</tr></thead>
+          <tbody>
+            ${fila('Ventas netas', x => fmtMoneda(x.v.neto))}
+            ${fila('IVA débito', x => fmtMoneda(x.debito), { sub: true })}
+            ${fila('Compras netas', x => fmtMoneda(x.c.neto))}
+            ${fila('IVA crédito', x => '− ' + fmtMoneda(x.credito), { sub: true })}
+            ${fila('Remanente mes anterior', x => x.remAnterior ? '− ' + fmtMoneda(x.remAnterior) : '–', { sub: true })}
+            ${fila('IVA a pagar', x => fmtMoneda(x.ivaPagar))}
+            ${fila('IVA a favor (pasa al mes sgte.)', x => x.remSiguiente ? fmtMoneda(x.remSiguiente) : '–', { sub: true })}
+            ${fila('PPM', x => fmtMoneda(x.ppm))}
+            ${fila('Total F29', x => fmtMoneda(x.total), { tot: true })}
+            ${fila('Compras por cada $100 vendidos', x => x.v.neto > 0 ? '$' + Math.round(x.c.neto / x.v.neto * 100) : '–', { sub: true })}
+          </tbody>
+        </table>
+        <p style="font-size:0.76rem; color:var(--color-text-muted); margin:0.4rem 0 0;">El remanente se encadena desde el mes configurado en ⚙️ (sin reajuste por UTM). Los meses sin registro del SII usan los documentos de Autonova.</p>`;
+    }
+
     // ---------- Métricas ----------
     let cobradoMes = 0, sinDocMes = 0;
     function renderKpis() {
       const r = calcMesActual;
-      const v = totalesDocs(ventasMes), c = r.c;   // compras: las del Registro del SII si las hay
+      const v = r.v, c = r.c;   // ventas y compras: las del registro del SII si las hay
       const resultado = v.neto - c.neto;
       document.getElementById('kpis').innerHTML = `
         <div class="kpi verde"><div class="v">${fmtMoneda(v.total)}</div><div class="l">Ventas facturadas (con IVA)</div><div class="s">Neto ${fmtMoneda(v.neto)} · ${v.n} documento(s)</div></div>
@@ -379,7 +470,7 @@
       const meses = [];
       for (let k = 11; k >= 0; k--) { const d = new Date(anio, mes0 - k, 1); meses.push({ ym: `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`, et: MESES_CORTOS[d.getMonth()] + (d.getMonth() === 0 ? ' ' + String(d.getFullYear()).slice(2) : '') }); }
       meses.forEach(m => {
-        m.v = totalesDocs(historico.ventas.filter(x => ymKey(x.fecha) === m.ym)).neto;
+        m.v = calculoMes(m.ym, 0).v.neto;   // registro del SII si está, si no los documentos
         m.c = (registroCompras(m.ym) || totalesDocs(historico.compras.filter(x => ymKey(x.fecha) === m.ym))).neto;
       });
       const max = Math.max(1, ...meses.map(m => Math.max(m.v, m.c)));
