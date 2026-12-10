@@ -698,6 +698,7 @@ const BOTONES_CORREO = [
   ['/inspeccion.html', '📋 Ver el informe de inspección'],
   ['/cotizacion.html', '📄 Ver y aprobar la cotización'],
   ['/diagnostico.html', '🔎 Ver el informe de diagnóstico'],
+  ['informe=1', '📄 Ver el informe y descargar el PDF'],
   ['/portal.html', '🚗 Seguir mi vehículo'],
   ['/mi-cita.html', '📅 Cambiar o cancelar mi hora'],
   ['convenio=1', '🤝 Proponer un convenio de pago'],
@@ -763,7 +764,17 @@ function correoHtml(asunto, texto, cfg) {
   const partes = [];
   let parrafo = [];
   const cerrar = () => { if (parrafo.length) partes.push(`<p style="${P}">${parrafo.join('<br>')}</p>`); parrafo = []; };
-  for (const bruta of String(texto || '').split('\n')) {
+  // La despedida escrita («Saludos, / taller / dirección · teléfono») ya va en la imagen de firma: queda solo «Saludos,»
+  const lineasTexto = String(texto || '').split('\n');
+  const iSaludo = lineasTexto.map(s => s.trim().toLowerCase()).lastIndexOf('saludos,');
+  if (iSaludo >= 0) {
+    const resto = lineasTexto.slice(iSaludo + 1).map(s => s.trim()).filter(Boolean);
+    const esFirma = (s) => s.toLowerCase() === String(taller).toLowerCase()
+      || (cfg.telefono && s.includes(cfg.telefono)) || (cfg.direccion && s.includes(cfg.direccion));
+    if (resto.length && resto.every(esFirma)) lineasTexto.splice(iSaludo + 1);
+  }
+  const traeReserva = /\/reservar\.html/.test(String(texto || ''));
+  for (const bruta of lineasTexto) {
     const l = bruta.trim();
     if (/instagram\.com/i.test(l)) continue;             // Instagram va destacado al final
     if (!l) { cerrar(); continue; }
@@ -777,15 +788,19 @@ function correoHtml(asunto, texto, cfg) {
   cerrar();
   const previa = (String(texto || '').split('\n').map(s => s.trim()).find(s => s && !/^hola\b/i.test(s) && !/https?:/.test(s)) || '').slice(0, 110);
   const F = "font-family:Impact,'Arial Black',Arial,Helvetica,sans-serif;";
-  const bloqueIg = ig ? `
-  <tr><td class="pad" style="padding:6px 36px 6px;">
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#0d0e11;border-radius:14px;"><tr><td align="center" style="padding:26px 22px;">
-      <div style="${F}font-size:13px;letter-spacing:4px;color:#d4a84b;text-transform:uppercase;">📸 Síguenos en Instagram</div>
-      <div style="${F}font-size:30px;line-height:1.2;color:#ffffff;margin:8px 0 6px;">${escCorreo(igUsuario)}</div>
-      <div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#c9ced6;margin:0 0 18px;">Mecánica honesta, explicada para que entiendas qué se le hace a tu auto.</div>
-      <a href="${escCorreo(ig)}" target="_blank" style="display:inline-block;background:#d6249f;background-image:linear-gradient(45deg,#fdb045,#fd5949 40%,#d6249f 70%,#285aeb);color:#ffffff;text-decoration:none;font-family:Arial,Helvetica,sans-serif;font-weight:bold;font-size:15px;padding:13px 28px;border-radius:999px;">Seguir a ${escCorreo(igUsuario)} →</a>
-    </td></tr></table>
+  // Pie compacto (igual que _correo_html en SQL, v87): una sola fila con «Reservar hora» (si el correo no la trae ya)
+  // e Instagram, y abajo los datos del taller. Sin bloques repetidos.
+  const B = 'display:inline-block;text-decoration:none;font-family:Arial,Helvetica,sans-serif;font-weight:bold;font-size:14px;padding:12px 20px;border-radius:999px;margin:4px 4px;';
+  const botonesPie = [
+    traeReserva ? '' : `<a href="${escCorreo(app)}/reservar.html" target="_blank" style="${B}background:#e1341e;color:#ffffff;">📅 Reservar otra hora</a>`,
+    ig ? `<a href="${escCorreo(ig)}" target="_blank" style="${B}background:#d6249f;background-image:linear-gradient(45deg,#fdb045,#fd5949 40%,#d6249f 70%,#285aeb);color:#ffffff;">📸 ${escCorreo(igUsuario)}</a>` : '',
+  ].filter(Boolean).join('');
+  const bloquePie = botonesPie ? `
+  <tr><td class="pad" align="center" style="padding:6px 36px 26px;">
+    ${ig ? `<div style="font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#6a727f;margin:0 0 8px;">Mecánica honesta, explicada para que entiendas qué se le hace a tu auto.</div>` : ''}
+    ${botonesPie}
   </td></tr>` : '';
+  const contactoPie = [cfg.direccion, cfg.telefono].filter(Boolean).map(escCorreo).join(' · ');
   return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escCorreo(titulo)}</title>
 <style>@keyframes latido{0%,100%{transform:scale(1)}50%{transform:scale(1.05)}}.latido{animation:latido 2.4s ease-in-out infinite}@media (max-width:620px){.contenedor{width:100%!important}.pad{padding-left:20px!important;padding-right:20px!important}}</style></head>
 <body style="margin:0;padding:0;background:#eceef2;">
@@ -798,13 +813,9 @@ function correoHtml(asunto, texto, cfg) {
     <h1 style="margin:0 0 20px;${F}font-weight:normal;font-size:26px;line-height:1.2;letter-spacing:0.5px;text-transform:uppercase;color:#0d0e11;">${escCorreo(titulo)}</h1>
     ${partes.join('\n    ')}
   </td></tr>
-  <tr><td class="pad" style="padding:4px 36px 18px;"><div style="border-top:1px solid #e3e6eb;padding-top:16px;"><img src="${escCorreo(app)}/assets/img/firma-correo.jpg" width="420" alt="Firma ${escCorreo(taller)}" style="display:block;width:420px;max-width:100%;height:auto;border:0;"></div></td></tr>${bloqueIg}
-  <tr><td class="pad" align="center" style="padding:22px 36px 30px;">
-    <div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;color:#3a3f48;margin:0 0 14px;">¿Necesitas otra hora? Reserva en línea en menos de 1 minuto.</div>
-    <a class="latido" href="${escCorreo(app)}/reservar.html" target="_blank" style="display:inline-block;background:#e1341e;color:#ffffff;text-decoration:none;font-family:Arial,Helvetica,sans-serif;font-weight:bold;font-size:17px;padding:15px 34px;border-radius:12px;">📅 Reservar hora</a>
-  </td></tr>
-  <tr><td style="background:#f4f5f7;padding:18px 36px;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.6;color:#6a727f;text-align:center;">
-    <strong style="color:#15181e;">${escCorreo(taller)}</strong>${cfg.telefono ? ` · ${escCorreo(cfg.telefono)}` : ''}<br>Recibes este correo por un servicio o una reserva en ${escCorreo(taller)}.
+  <tr><td class="pad" style="padding:4px 36px 14px;"><div style="border-top:1px solid #e3e6eb;padding-top:16px;"><img src="${escCorreo(app)}/assets/img/firma-correo.jpg" width="420" alt="Firma ${escCorreo(taller)}" style="display:block;width:420px;max-width:100%;height:auto;border:0;"></div></td></tr>${bloquePie}
+  <tr><td style="background:#f4f5f7;padding:16px 36px;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.6;color:#6a727f;text-align:center;">
+    <strong style="color:#15181e;">${escCorreo(taller)}</strong>${contactoPie ? `<br>${contactoPie}` : ''}<br>Recibes este correo por un servicio o una reserva en ${escCorreo(taller)}.
   </td></tr>
 </table></td></tr></table></body></html>`;
 }
@@ -983,15 +994,15 @@ const PLANTILLAS_CORREO = {
   },
   ot_listo: {
     titulo: 'Vehículo listo para retiro',
-    asunto: 'Su vehículo está listo para retiro — {ot} · {taller}',
-    texto: 'Hola {nombre},\n\nLe informamos que {vehiculo} está listo para retiro ({ot}). Lo esperamos en nuestro horario de atención.{bloque_seguimiento}\n\n{firma}',
+    asunto: '✅ Su vehículo está listo — {ot} · {taller}',
+    texto: 'Hola {nombre},\n\n¡Buenas noticias! Terminamos el trabajo de {vehiculo} ({ot}) y ya está listo para retiro. ✅\n\nLo esperamos en nuestro horario de atención. Al retirarlo le entregamos el detalle de todo lo realizado.{bloque_seguimiento}\n\n{firma}',
     variables: ['nombre', 'vehiculo', 'patente', 'ot', 'taller', 'bloque_seguimiento', 'firma'],
   },
   ot_entregado: {
-    titulo: 'Vehículo entregado',
-    asunto: 'Gracias por su visita — {ot} · {taller}',
-    texto: 'Hola {nombre},\n\nGracias por confiar en nosotros para el servicio de {vehiculo} ({ot}). Si tiene cualquier consulta sobre el trabajo realizado, estamos para ayudarle.{bloque_club}\n\n{firma}',
-    variables: ['nombre', 'vehiculo', 'patente', 'ot', 'taller', 'bloque_club', 'codigo', 'link_compartir', 'instagram', 'firma'],
+    titulo: 'Vehículo entregado (informe del trabajo + Club)',
+    asunto: 'Informe de su vehículo y gracias por su visita — {ot} · {taller}',
+    texto: 'Hola {nombre},\n\nGracias por confiar en {taller}. Le entregamos {vehiculo} con el trabajo terminado ({ot}).\n\nSU VEHÍCULO\n{datos_vehiculo}\n\nTRABAJOS REALIZADOS\n{resumen_trabajo}{bloque_observacion}{bloque_informe}\n\nSi tiene cualquier consulta sobre el trabajo realizado, estamos para ayudarle.{bloque_club}\n\n{firma}',
+    variables: ['nombre', 'vehiculo', 'patente', 'ot', 'taller', 'datos_vehiculo', 'resumen_trabajo', 'bloque_observacion', 'bloque_informe', 'bloque_club', 'codigo', 'link_compartir', 'instagram', 'firma'],
   },
   cotizacion_enviada: {
     titulo: 'Cotización (al marcarla enviada y botón ✉ Correo)',
@@ -1151,13 +1162,13 @@ const PLANTILLAS_WHATSAPP = {
   },
   wa_ot_listo: {
     titulo: 'OT — listo para retiro',
-    texto: 'Hola {nombre}, le saluda {taller}: {vehiculo} está listo para retiro ({ot}).{bloque_seguimiento}',
+    texto: 'Hola {nombre}, le saluda {taller} 👋 ¡Buenas noticias! Terminamos el trabajo de {vehiculo} ({ot}) y ya está *listo para retiro* ✅{bloque_seguimiento}',
     variables: ['nombre', 'vehiculo', 'patente', 'ot', 'bloque_seguimiento', 'taller'],
   },
   wa_ot_entregado: {
-    titulo: 'OT — entregado',
-    texto: 'Hola {nombre}, le saluda {taller}: gracias por confiar en nosotros para el servicio de {vehiculo} ({ot}).{bloque_club}',
-    variables: ['nombre', 'vehiculo', 'patente', 'ot', 'bloque_seguimiento', 'bloque_club', 'codigo', 'link_compartir', 'instagram', 'taller'],
+    titulo: 'OT — entregado (informe + Club)',
+    texto: 'Hola {nombre}, le saluda {taller}: gracias por confiar en nosotros 🙌 Le entregamos {vehiculo} ({ot}).{bloque_informe}{bloque_club}',
+    variables: ['nombre', 'vehiculo', 'patente', 'ot', 'bloque_seguimiento', 'bloque_informe', 'bloque_club', 'codigo', 'link_compartir', 'instagram', 'taller'],
   },
   wa_club_codigo: {
     titulo: 'Club: enviarle a un cliente su código (botón en Club Autonova)',
@@ -1210,6 +1221,10 @@ const DESCRIPCION_VARIABLES_CORREO = {
   taller: 'nombre del taller',
   bloque_inspeccion: 'párrafo con el link de la inspección de ingreso (solo si se registró)',
   bloque_seguimiento: 'párrafo con el link para seguir el estado del vehículo',
+  datos_vehiculo: 'patente, marca, modelo, año y kilometraje del vehículo',
+  resumen_trabajo: 'lista de los trabajos y repuestos de la OT, agrupada por categoría',
+  bloque_observacion: 'la observación general de la OT (vacío si no se escribió)',
+  bloque_informe: 'link al informe del vehículo con fotos y botón para descargar el PDF',
   avance_pct: 'porcentaje de avance ponderado de la OT (ej. 37 %)',
   bloque_avance: 'avance por área con su barra y lo nuevo desde el último aviso',
   firma: 'despedida con nombre, dirección y teléfono del taller',
@@ -1279,8 +1294,35 @@ function correoEstadoOT(o, estado, cfg) {
       ? `\n\nPuede revisar la inspección de ingreso de su vehículo${firmada ? '' : ' (y firmarla)'} aquí:\n${window.location.origin}/inspeccion-ingreso.html?id=${o.id}` : '',
     bloque_seguimiento: (v && v.patente)
       ? `\n\nPuede seguir el estado de su vehículo aquí:\n${window.location.origin}/portal.html?patente=${encodeURIComponent(v.patente)}&ot=${o.numero}` : '',
+    ...valoresEntregaOT(o),
     ...valoresClub(o.clientes && o.clientes.codigo_referido, cfg),
   }, cfg);
+}
+
+// Datos del correo de entrega: vehículo, trabajos por categoría, observación general y link al informe (con PDF)
+function valoresEntregaOT(o, canal = 'correo') {
+  const v = o.vehiculos || {};
+  const km = o.km_ingreso ? `${Number(o.km_ingreso).toLocaleString('es-CL')} km` : '';
+  const datos = [v.patente ? `Patente ${v.patente}` : '', [v.marca, v.modelo, v.anio].filter(Boolean).join(' '), km].filter(Boolean).join(' · ');
+  // Categorías y catálogo de la pantalla (OT): así los trabajos salen agrupados como en la OT
+  const ctx = { trabajos: typeof trabajosCache !== 'undefined' ? trabajosCache : [], categorias: typeof categoriasCache !== 'undefined' ? categoriasCache : [] };
+  const items = (o.orden_items || []).filter(i => !/^recargo por distancia/i.test(String(i.descripcion || '')));
+  let resumen = '';
+  if (items.length) {
+    const grupos = agruparLineasPorCategoria(items, ctx);
+    resumen = grupos.map(g => `${variasCategorias(grupos) ? `${g.icono} ${g.nombre}\n` : ''}${g.lineas.map(l => `• ${l.item.descripcion}`).join('\n')}`).join('\n\n');
+  }
+  const link = v.patente ? `${window.location.origin}/portal.html?patente=${encodeURIComponent(v.patente)}&ot=${o.numero}&informe=1` : '';
+  return {
+    datos_vehiculo: datos || 'su vehículo',
+    resumen_trabajo: resumen || 'El detalle está en el informe de su vehículo (link más abajo).',
+    bloque_observacion: o.observacion_general ? `\n\nOBSERVACIÓN DEL TALLER\n${String(o.observacion_general).trim()}` : '',
+    bloque_informe: link
+      ? (canal === 'whatsapp'
+        ? `\n\n📄 Informe de su vehículo (detalle, fotos y PDF): ${link}`
+        : `\n\nINFORME DE SU VEHÍCULO\nTodo lo realizado, las fotos del trabajo y el PDF para guardarlo:\n${link}`)
+      : '',
+  };
 }
 
 // ---------- Club Autonova (referidos) ----------

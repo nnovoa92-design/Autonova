@@ -2034,6 +2034,7 @@
         ot: fmtNumero('OT', o.numero),
         bloque_seguimiento: o.vehiculos
           ? `\nPuede seguir el estado de su vehículo aquí: ${window.location.origin}/portal.html?patente=${encodeURIComponent(o.vehiculos.patente)}&ot=${o.numero}` : '',
+        ...valoresEntregaOT(o, 'whatsapp'),   // al entregar: link al informe con el PDF
         ...valoresClub(o.clientes.codigo_referido, config, 'whatsapp'),   // al entregar: Instagram + código del Club (resumido)
       }, config);
       abrirEnlace(linkWhatsApp(tel, mensaje));

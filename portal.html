@@ -5,6 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Estado de mi vehículo · Autonova</title>
   <link rel="stylesheet" href="assets/css/style.css" />
+  <style>
+    .btn-pdf { display:inline-block; margin:0.5rem 0 0.25rem; }
+    /* PDF del informe: solo el resultado, sin el formulario ni botones */
+    @media print {
+      body.portal-page { background:#fff !important; }
+      #consulta-form, #consulta-form + p, .btn-pdf, .no-imprimir { display:none !important; }
+      .portal-card { box-shadow:none !important; border:0 !important; }
+      .fotos-grid img { max-width:160px !important; }
+    }
+  </style>
 </head>
 <body class="portal-page">
   <div class="brand-band" style="max-width:760px; width:100%; margin-bottom:1rem;">
@@ -96,6 +106,8 @@
           ${d.fecha_entrega ? ' · Entregado: ' + fmtFecha(d.fecha_entrega) : ''}
         </p>
         <div class="pasos">${pasos}</div>
+        <button type="button" class="btn-pdf" onclick="window.print()">📄 Descargar informe en PDF</button>
+        <small class="no-imprimir" style="display:block; color:var(--color-text-muted); font-size:0.78rem;">En el celular: «Imprimir» → «Guardar como PDF».</small>
         ${d.diagnostico ? `<p><strong>Motivo de trabajo:</strong> ${d.diagnostico}</p>` : ''}
         ${d.progreso && d.progreso.pct != null && d.estado !== 'cancelado' ? `
         <h3>Avance del trabajo</h3>
