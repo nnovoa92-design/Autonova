@@ -85,7 +85,7 @@
         <details class="card seccion" style="margin-top:1rem;">
           <summary>📦 Compras y gastos del mes <span id="compras-titulo" style="font-weight:400; font-size:0.85rem; color:var(--color-text-muted);"></span></summary>
           <div id="compras-cuadre" style="margin-top:0.5rem;"></div>
-          <p style="font-size:0.8rem; color:var(--color-text-muted); margin:0.6rem 0 0.4rem;"><strong>Facturas recibidas en Haulmer</strong> (por fecha de emisión). Las guías de despacho son solo registro (no dan IVA crédito).</p>
+          <p style="font-size:0.8rem; color:var(--color-text-muted); margin:0.75rem 0 0.4rem;"><strong>Detalle de las facturas que llegaron a Haulmer</strong> (por fecha de emisión). Las guías de despacho son solo registro (no dan IVA crédito).</p>
           <div style="overflow-x:auto;">
             <table>
               <thead><tr><th>Fecha</th><th>Documento</th><th>Proveedor</th><th style="text-align:right;">Neto</th><th style="text-align:right;">IVA</th><th style="text-align:right;">Total</th></tr></thead>
@@ -429,16 +429,22 @@
       const rutN = (r) => String(r || '').replace(/[^0-9kK]/g, '').toUpperCase().replace(/^0+/, '');
       const vistos = new Map(); let dup = 0;
       comprasMes.forEach(c => { const k = `${c.tipo_dte}|${c.folio}|${rutN(c.rut_emisor)}`; if (vistos.has(k)) dup++; else vistos.set(k, 1); });
+      // Cuántas del registro oficial tienen detalle en Haulmer (llegaron a su correo de intercambio)
+      const faltanN = reg ? Math.max(0, reg.n - t.n) : 0;
+      const faltanMonto = reg ? Math.max(0, Math.round(reg.total - t.total)) : 0;
       document.getElementById('compras-cuadre').innerHTML = reg ? `
-        <table class="f29" style="max-width:640px;">
-          <tr><td colspan="2" style="font-weight:700;">Registro de Compras del SII <small style="font-weight:400; color:var(--color-text-muted);">(copia de Haulmer${reg.actualizado ? `, leída ${fmtFechaHora(reg.actualizado)}` : ''})</small></td></tr>
-          ${ESTADOS.filter(([k]) => reg.porEstado[k]).map(([k, et]) => `<tr${k === 'registro' ? '' : ' class="sub"'}><td>${et} · ${reg.porEstado[k].n} doc.</td><td>neto ${fmtMoneda(reg.porEstado[k].neto)} · IVA ${fmtMoneda(reg.porEstado[k].iva)} · total ${fmtMoneda(reg.porEstado[k].total)}</td></tr>`).join('')}
-          <tr class="sub"><td>Facturas recibidas en Haulmer este mes (por fecha de emisión) · ${t.n} doc.</td><td>total ${fmtMoneda(t.total)}</td></tr>
-        </table>
-        <p style="font-size:0.78rem; color:var(--color-text-muted); margin:0.4rem 0 0;">
-          Pueden no coincidir: el SII asigna cada factura al mes en que la recibió (no al de emisión), y las pendientes, no incluidas y reclamadas no dan crédito.
-          Si una factura que tienes en papel no aparece aquí, tu proveedor no la registró en el SII.
-        </p>` : `<p style="font-size:0.8rem; color:var(--color-text-muted); margin:0;">Aún no hay Registro de Compras del SII para este mes: se usa el IVA de las facturas recibidas. Pulsa «🔄 Sincronizar ahora» para traerlo.</p>`;
+        <div style="border:1px solid var(--color-border); border-left:4px solid #1b8a4b; border-radius:var(--radius); padding:0.6rem 0.8rem; max-width:680px;">
+          <div style="font-size:0.8rem; color:var(--color-text-muted);">✅ COMPRAS DEL MES (oficial, según el SII) · esta cifra se usa para el IVA y el F29</div>
+          <div style="font-size:1.15rem; font-weight:800; margin:0.15rem 0;">${fmtMoneda(reg.total)} <span style="font-size:0.85rem; font-weight:600; color:var(--color-text-muted);">· ${reg.n} documento(s) · IVA crédito ${fmtMoneda(reg.iva)}</span></div>
+          ${ESTADOS.filter(([k]) => k !== 'registro' && reg.porEstado[k]).map(([k, et]) => `<div style="font-size:0.8rem; color:var(--color-text-muted);">${et}: ${reg.porEstado[k].n} doc. · ${fmtMoneda(reg.porEstado[k].total)} (no cuentan para el F29)</div>`).join('')}
+          <div style="font-size:0.75rem; color:var(--color-text-muted); margin-top:0.2rem;">Registro de Compras del SII, copiado por Haulmer${reg.actualizado ? ` · leído ${fmtFechaHora(reg.actualizado)}` : ''}</div>
+        </div>
+        ${faltanN > 0 || faltanMonto > 1 ? `
+        <p style="font-size:0.82rem; margin:0.5rem 0 0; max-width:680px;">
+          📋 <strong>Detalle disponible: ${t.n} de ${reg.n} facturas.</strong>
+          Las otras ${faltanN || ''} (${fmtMoneda(faltanMonto)}) están en el SII y <strong>sí cuentan para tu IVA</strong>, pero tus proveedores las enviaron a otro correo y no a Haulmer, por eso no vemos cuáles son.
+          Para ver todas aquí, deja como <em>correo de intercambio</em> de tu empresa en el SII el de Haulmer.
+        </p>` : ''}` : `<p style="font-size:0.8rem; color:var(--color-text-muted); margin:0;">Aún no hay Registro de Compras del SII para este mes: se usa el IVA de las facturas recibidas. Pulsa «🔄 Sincronizar ahora» para traerlo.</p>`;
       if (dup) document.getElementById('compras-cuadre').insertAdjacentHTML('beforeend', `<p style="font-size:0.82rem; color:var(--color-danger); margin:0.4rem 0 0;">⚠ Hay ${dup} factura(s) repetida(s) en este mes (mismo folio y proveedor). Ejecuta sql/actualizacion-v85 para limpiarlas.</p>`);
       tbody.innerHTML = comprasMes.length ? comprasMes.map(c => `<tr${signoDte(c) === 0 ? ' style="color:var(--color-text-muted);"' : ''}>
           <td>${fmtFecha(c.fecha)}</td><td>${htmlSeguro(etiquetaDte(c))}${signoDte(c) === 0 ? ' <span class="badge badge-gray">solo registro</span>' : ''}</td>
